@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.21)
+project(m0_consumer LANGUAGES CXX)
+
+# This project is staged independently. Never search for, fetch or build bgfx.
+set(inputs "")
+foreach(name IN ITEMS BGFX_INCLUDE_DIR BX_INCLUDE_DIR BGFX_LIBRARY BX_LIBRARY BIMG_LIBRARY)
+    if(NOT IS_ABSOLUTE "${${name}}" OR NOT EXISTS "${${name}}")
+        message(FATAL_ERROR "Supply an existing absolute path for ${name}")
+    endif()
+    file(REAL_PATH "${${name}}" ${name})
+    if(name MATCHES "_LIBRARY$" AND NOT "${${name}}" MATCHES "\\${CMAKE_STATIC_LIBRARY_SUFFIX}$")
+        message(FATAL_ERROR "${name} must be a static library")
+    endif()
+endforeach()
+
+foreach(input IN ITEMS "${BGFX_INCLUDE_DIR}/bgfx/bgfx.h" "${BGFX_INCLUDE_DIR}/bgfx/defines.h"
+        "${BX_INCLUDE_DIR}/bx/platform.h" "${BGFX_LIBRARY}" "${BIMG_LIBRARY}" "${BX_LIBRARY}")
+    file(SHA256 "${input}" digest)
+    string(APPEND inputs "${digest}  ${input}\n")
+endforeach()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/inputs.txt" "${inputs}")
+
+add_executable(m0-consumer main.cpp)
+target_compile_features(m0-consumer PRIVATE cxx_std_20)
+set_target_properties(m0-consumer PROPERTIES
+    CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<0:>")
+target_include_directories(m0-consumer PRIVATE "${BGFX_INCLUDE_DIR}" "${BX_INCLUDE_DIR}")
+target_link_libraries(m0-consumer PRIVATE "${BGFX_LIBRARY}" "${BIMG_LIBRARY}" "${BX_LIBRARY}")
+set(link_map "${CMAKE_CURRENT_BINARY_DIR}/m0-consumer.map")
+if(MSVC)
+    if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+        set_property(TARGET m0-consumer PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+    target_compile_options(m0-consumer PRIVATE /W4 /Zc:__cplusplus /Zc:preprocessor
+        /sourceDependencies "${CMAKE_CURRENT_BINARY_DIR}/headers.json")
+    target_link_options(m0-consumer PRIVATE "/MAP:${link_map}" /INCREMENTAL:NO)
+    target_link_libraries(m0-consumer PRIVATE user32 gdi32 psapi dxgi)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_options(m0-consumer PRIVATE -Wall -Wextra -H)
+    target_link_options(m0-consumer PRIVATE "-Wl,-Map,${link_map}")
+    target_link_libraries(m0-consumer PRIVATE X11 GL pthread ${CMAKE_DL_LIBS})
+else()
+    message(FATAL_ERROR "This baseline is for Windows MSVC or Linux X11")
+endif()
