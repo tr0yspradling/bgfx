@@ -21,6 +21,43 @@ FLAGS = ["-arch", "arm64", "-Iinclude", "-Isrc", "-std=c++20", "-Wall", "-Wextra
          "-Werror", "-pedantic", "-fno-exceptions", "-fno-rtti"]
 MODES = {"Debug": ["-O0", "-g"], "Release": ["-O2", "-DNDEBUG"]}
 
+# Pin coverage independently of whichever cases the executable happens to emit.
+EXPECTED = {
+    0: {
+        "disabled-create": "Disabled",
+        "disabled-before-init": "Disabled",
+        "disabled-frame": "Disabled",
+    },
+    1: {
+        "first-create": "Ok",
+        "same-context-twice": "DuplicateContext",
+        "create-before-init": "DeviceNotInitialized",
+        "create-noop": "UnsupportedRenderer",
+        "prepare-before-init": "DeviceNotInitialized",
+        "full-capacity-host-order": "Ok",
+        "missing-layout": "InvalidViewCount",
+        "empty-layout": "InvalidViewCount",
+        "insufficient-capacity": "InvalidViewCount",
+        "late-host-collision": "ViewCollision",
+        "id-equals-limit": "ViewOutOfRange",
+        "id-above-limit": "ViewOutOfRange",
+        "zero-width": "Suspended",
+        "zero-height": "Suspended",
+        "depth-width-mismatch": "IncompatibleTarget",
+        "depth-height-mismatch": "IncompatibleTarget",
+        "texture-too-large": "IncompatibleTarget",
+        "height-above-limit": "IncompatibleTarget",
+        "wide-ids-at-limit": "Ok",
+        "unresolved-renderer": "UnsupportedRenderer",
+        "renderer-lost": "UnsupportedRenderer",
+        "no-color-slot": "UnsupportedColor",
+        "hdr-not-sampleable": "UnsupportedColor",
+        "hdr-not-renderable": "UnsupportedColor",
+        "depth-not-renderable": "UnsupportedDepth",
+        "valid-after-rejections": "Ok",
+    },
+}
+
 
 def sha256(path):
     digest = hashlib.sha256()
@@ -60,26 +97,31 @@ def invoke(run, label, argv):
 
 def read_cases(path, enabled):
     cases = []
-    seen = set()
+    remaining = EXPECTED[enabled].copy()
     for index, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         case = json.loads(line)
-        if not isinstance(case, dict) or type(case.get("pass")) is not bool:
+        if not isinstance(case, dict) or any(type(case.get(key)) is not bool
+                                             for key in ("pass", "state_valid")):
             raise ValueError(f"invalid case on line {index}")
         for key in ("case", "expected", "actual"):
             if not isinstance(case.get(key), str) or not case[key].strip():
                 raise ValueError(f"invalid {key} on line {index}")
-        if case["case"] in seen:
-            raise ValueError(f"duplicate case on line {index}")
-        seen.add(case["case"])
+        name = case["case"]
+        expected = remaining.pop(name, None)
+        if expected is None:
+            raise ValueError(f"unexpected or duplicate case {name} on line {index}")
         effects = [case.get(key) for key in ("draws", "allocations", "view_mutations")]
         if any(type(count) is not int or count < 0 for count in effects):
             raise ValueError(f"invalid counters on line {index}")
-        passed = (case["pass"] and case["actual"] == case["expected"]
-                  and (case["expected"] == "Ok" or not any(effects)))
+        allowed = [0, 0, 0]
+        if expected == "Ok":
+            allowed = [0, 1, 0] if name == "first-create" else [1, 1, 1]
+        passed = (case["pass"] and case["state_valid"] and effects == allowed
+                  and case["actual"] == case["expected"] == expected)
         case["result"] = "pass" if passed else "fail"
         cases.append(case)
-    if not cases:
-        raise ValueError("no case output")
+    if remaining:
+        raise ValueError(f"missing cases: {', '.join(remaining)}")
     return cases
 
 
