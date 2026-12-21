@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -74,6 +75,15 @@ namespace pbr_assetc
         std::vector<Attribute> attributes;
         std::vector<uint32_t> indices;
         Bounds bounds;
+        bool doubleSided = false;
+
+        const Attribute* find(std::string_view name) const
+        {
+            for (const auto& attr : attributes)
+                if (attr.name == name)
+                    return &attr;
+            return nullptr;
+        }
     };
 
     struct Mesh
@@ -87,6 +97,15 @@ namespace pbr_assetc
         size_t node, mesh;
         Matrix world;
         Bounds bounds;
+        int parity; // Sign of the composed linear determinant.
+    };
+
+    struct Frame
+    {
+        Vec3 tangent, bitangent, normal;
+        int sign;
+
+        Vec3 map(const Vec3& direction, bool back) const;
     };
 
     struct Scene
@@ -109,6 +128,12 @@ namespace pbr_assetc
     bool boundInstances(Scene& out, Diagnostic& error);
     Vec3 worldPosition(const Matrix& world, const Element& point);
     Vec3 worldNormal(const Matrix& world, const Element& normal);
+
+    double dot(const Vec3& a, const Vec3& b);
+    Vec3 cross(const Vec3& a, const Vec3& b);
+    double length(const Vec3& a);
+    bool worldFrame(const Instance& instance, const Element& normal, const Element& tangent, Frame& out);
+    bool prepareFrames(const cgltf_data& source, Scene& scene, Diagnostic& error);
 
     // A source-profile front end supplies one GLB with the chosen default scene.
     bool process(const cgltf_data& source, Scene& out, Reads& reads, Diagnostic& error);

@@ -14,8 +14,9 @@ from build_bake_macos import capture, guard
 from experiment import BGFX, CXX, ENV, MODES, native, read_json, require, sha256, verify_inputs
 
 
-UNITS = ("main", "mesh", "scene")
 SOURCE = Path("tools/pbr-assetc")
+UNITS = {name: SOURCE / (name + ".cpp") for name in ("main", "mesh", "scene", "tangents")}
+UNITS["tangentspace"] = Path("3rdparty/meshoptimizer/src/tangentspace.cpp")
 ROOT = BGFX / ".build/osx-arm64"
 TOOL = ROOT / "bin/pbr-assetcRelease"
 OBJECTS = ROOT / "obj/Release/pbr-assetc"
@@ -23,7 +24,7 @@ RECEIPT = TOOL.with_suffix(".json")
 
 
 def dependencies(flags, unit):
-    source = SOURCE / (unit + ".cpp")
+    source = UNITS[unit]
     listing = capture(*flags, "-MM", "-MT", "t", source)
     require(listing.startswith("t: "), "unexpected dependency listing")
     paths = shlex.split(listing[3:].replace("\\\n", " "))
@@ -87,7 +88,7 @@ def build():
             outputs = objects.copy()
             for unit in changed:
                 outputs[unit] = stage / objects[unit].name
-                argv = [*flags, "-c", SOURCE / (unit + ".cpp"), "-o", outputs[unit]]
+                argv = [*flags, "-c", UNITS[unit], "-o", outputs[unit]]
                 subprocess.run(argv, cwd=BGFX, env=ENV, check=True)
             binary = stage / TOOL.name
             subprocess.run([*flags, *outputs.values(), "-o", binary], cwd=BGFX, env=ENV, check=True)

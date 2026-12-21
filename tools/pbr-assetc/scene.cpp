@@ -4,6 +4,21 @@
 
 namespace pbr_assetc
 {
+    double dot(const Vec3& a, const Vec3& b)
+    {
+        return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+    }
+
+    Vec3 cross(const Vec3& a, const Vec3& b)
+    {
+        return {a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]};
+    }
+
+    double length(const Vec3& a)
+    {
+        return std::sqrt(dot(a, a));
+    }
+
     namespace
     {
         constexpr Matrix identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
@@ -12,21 +27,6 @@ namespace pbr_assetc
         Vec3 axis(const Matrix& m, size_t column)
         {
             return {m[4*column], m[4*column+1], m[4*column+2]};
-        }
-
-        double dot(const Vec3& a, const Vec3& b)
-        {
-            return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
-        }
-
-        Vec3 cross(const Vec3& a, const Vec3& b)
-        {
-            return {a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]};
-        }
-
-        double length(const Vec3& a)
-        {
-            return std::sqrt(dot(a, a));
         }
 
         // Compare volume to axis lengths so unequal scales alone never fail.
@@ -136,7 +136,7 @@ namespace pbr_assetc
             if (!sign || orientation(rounded) != sign)
                 return error.fail("singular", path, "World transform loses orientation or invertibility");
             if (selected && node.mesh)
-                out.instances.push_back({id, size_t(node.mesh - source.meshes), world, {}});
+                out.instances.push_back({id, size_t(node.mesh - source.meshes), world, {}, sign});
             for (size_t i = 0; i < node.children_count; ++i)
                 if (!self(self, *node.children[i], world, depth + 1, selected))
                     return false;

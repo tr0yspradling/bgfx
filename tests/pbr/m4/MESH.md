@@ -4,8 +4,9 @@ M4-T02 checks A06 on the CPU. The [source adapter](mesh_input.py)
 accepts the [ASSET-01 subset](README.md). The [C++ mesh stage](../../../tools/pbr-assetc/mesh.cpp)
 validates and decodes local geometry. The [scene pass](../../../tools/pbr-assetc/scene.cpp)
 retains a transform and a conservative world bound per instance.
-The inspection output is diagnostic JSON. Tangent frame processing,
-image decoding, prepared packages and rendering are separate tasks.
+Use the [tangent stage](TANGENTS.md) to prepare local frames and
+inspect instance winding. Inspection emits diagnostic JSON. Image
+decoding, prepared packages and rendering are separate tasks.
 
 ## Run on Apple Silicon
 

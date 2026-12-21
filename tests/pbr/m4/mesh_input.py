@@ -59,7 +59,7 @@ def core_buffer(doc, views):
     return data, layouts
 
 
-def core_glb(source, scene):
+def core_glb(source, scene, *, tangents=False):
     """Use the checked core fallback only. No encoded URI or extension reaches cgltf."""
     root = source.parent.resolve()
     doc, binary = read_container(source)
@@ -102,6 +102,14 @@ def core_glb(source, scene):
     core = dict(asset=dict(version="2.0"), scene=selected, scenes=scenes, nodes=nodes,
                 meshes=[dict(primitives=m) for m in meshes], materials=[{} for _ in materials],
                 accessors=accessors, bufferViews=layouts, buffers=[dict(byteLength=len(payload))])
+    if tangents:
+        # Retain only the sidedness and normal-map UV selection. A single
+        # placeholder texture marks a checked binding without importing pixels.
+        for dest, material in zip(core["materials"], materials, strict=True):
+            dest["doubleSided"] = material["doubleSided"]
+            if "normalTexture" in material:
+                core["textures"] = [{}]
+                dest["normalTexture"] = dict(index=0, texCoord=material["normalTexture"]["texCoord"])
     header = json.dumps(core, separators=(",", ":"), allow_nan=False).encode()
     check(len(header) <= LIMITS["file_bytes"], "limit", "document", "Core JSON exceeds budget")
     header += b" " * (-len(header) % 4)
@@ -113,13 +121,23 @@ def core_glb(source, scene):
 
 def process_mesh(source, *, scene=None, tool=TOOL):
     """Return decoded local streams and checked instances, or one located error."""
+    return _process(source, scene, tool, None)
+
+
+def process_tangents(source, *, scene=None, tool=TOOL, probe=(0, 0, 1)):
+    """Prepare frames and inspect a tangent-space direction on shared instances."""
+    return _process(source, scene, tool, probe)
+
+
+def _process(source, scene, tool, probe):
     source = Path(source)
     try:
-        data, warnings = core_glb(source, scene)
+        data, warnings = core_glb(source, scene, tangents=probe is not None)
     except Rejection as exc:
         return dict(error=dict(source=source.name, code=exc.code, at=exc.at, message=str(exc)),
                     reads=dict(indices=0, attributes=0))
-    proc = subprocess.run([tool, "--mesh"], input=data, capture_output=True, timeout=30)
+    command = ["--mesh"] if probe is None else ["--tangents", *map(str, probe)]
+    proc = subprocess.run([tool, *command], input=data, capture_output=True, timeout=30)
     require(proc.returncode in (0, 1) and not proc.stderr, f"Mesh tool failed: {proc.returncode} {proc.stderr!r}")
     result = read_json(proc.stdout)
     require(result.pop("limits") == NATIVE_LIMITS, "Unexpected mesh limits")
@@ -136,8 +154,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--scene", type=int)
+    parser.add_argument("--tangents", nargs=3, type=float, metavar=("X", "Y", "Z"),
+                        help="Prepare frames and probe this tangent-space direction")
     args = parser.parse_args()
     build()
-    record = process_mesh(args.source, scene=args.scene)
+    record = _process(args.source, args.scene, TOOL, args.tangents)
     print(json.dumps(record, indent=2, allow_nan=False))
     sys.exit(int("error" in record))

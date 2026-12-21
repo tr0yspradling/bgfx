@@ -1,12 +1,14 @@
 """Capture or verify the M4-T02 static triangle and hierarchy checks on Apple Silicon."""
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import Callable
 import unittest
 
 from build_asset_macos import RECEIPT, TOOL, build
@@ -20,13 +22,30 @@ from run_schema import LIMITS, SUITE, canonical, destination
 ROOT = BGFX / ".build/m4"
 REPORT = "mesh-cases.json"
 PATTERN = "test_mesh*.py"
-UNIT = ["-B", "-m", "unittest", "discover", "-s", str(SUITE), "-p", PATTERN, "-v"]
 CONTRACT = dict(task="M4-T02", test="ASSET-02", features=["A06"], source_profile=1, evidence_level="E2",
                 scope="Static triangles, shared local streams, transformed samples and conservative bounds",
                 configuration="Release", release="unqualified", seed=None, source_limits=LIMITS,
                 mesh_limits=NATIVE_LIMITS, mesh_command=[str(TOOL.relative_to(BGFX)), "--mesh"],
                 comparison=dict(exact="Integers, topology, shapes, locations and codes",
                                 max_abs_float=TOLERANCE, repeat="Identical observations"))
+
+
+@dataclass(frozen=True)
+class AssetChecks:
+    report: str
+    pattern: str
+    contract: dict
+    measure: Callable
+    verify_cases: Callable
+    extra_sources: tuple = ()
+
+    @property
+    def unit(self):
+        return ["-B", "-m", "unittest", "discover", "-s", str(SUITE), "-p", self.pattern, "-v"]
+
+
+MESH = AssetChecks(REPORT, PATTERN, CONTRACT, measure, verify_cases)
+UNIT = MESH.unit
 
 
 def schema_receipt(run):
@@ -46,10 +65,11 @@ def schema_receipt(run):
     return receipt, set(record["archive"]["sources"])
 
 
-def sources(schema_sources, tool):
-    files = schema_sources | {str(p) for p in SUITE.glob(PATTERN)}
+def sources(schema_sources, tool, checks=MESH):
+    files = schema_sources | {str(p.relative_to(BGFX)) for p in (BGFX / SUITE).glob(checks.pattern)}
     files.update(str(SUITE / name) for name in ("build_asset_macos.py", "mesh_cases.py", "mesh_input.py",
                                                 "mesh_checks.py", "run_mesh.py"))
+    files.update(str(SUITE / name) for name in checks.extra_sources)
     for unit in tool["config"]["dependencies"].values():
         files.update(unit)
     return sorted(files)
@@ -63,28 +83,28 @@ def test_ids(suite):
             yield test.id()
 
 
-def unit_count(folder, processes):
+def unit_count(folder, processes, checks=MESH):
     require(set(processes) == {"unit"}, "Missing unit run")
     unit = processes["unit"]
-    require(unit["argv"][1:] == UNIT and unit["expected"] == unit["exit"] == 0, "Wrong unit command")
+    require(unit["argv"][1:] == checks.unit and unit["expected"] == unit["exit"] == 0, "Wrong unit command")
     for stream in ("stdout", "stderr"):
         require(sha256(folder / ("unit." + stream)) == unit[stream], "Changed unit " + stream)
     log = (folder / "unit.stderr").read_text()
     summary = re.search(r"\nRan ([1-9][0-9]*) tests? in [0-9.]+s\n\nOK\n\Z", log)
     passed = re.findall(r"^test_\w+ \(([\w.]+)\) \.\.\. ok$", log, re.MULTILINE)
-    expected = list(test_ids(unittest.TestLoader().discover(str(BGFX / SUITE), pattern=PATTERN)))
+    expected = list(test_ids(unittest.TestLoader().discover(str(BGFX / SUITE), pattern=checks.pattern)))
     require(summary and int(summary[1]) == len(passed) and passed == expected,
-            "Require the complete passing mesh suite without skips")
+            f"Require the complete passing {checks.pattern} suite without skips")
     return len(passed)
 
 
-def check_report(folder, run, request, report):
-    require(canonical(request) == canonical(dict(request, **CONTRACT, run=run, result="blocked")),
-            "Unexpected mesh request")
-    count = unit_count(folder, report["processes"])
+def check_report(folder, run, request, report, checks=MESH):
+    require(canonical(request) == canonical(dict(request, **checks.contract, run=run, result="blocked")),
+            "Unexpected ASSET-02 request")
+    count = unit_count(folder, report["processes"], checks)
     expected = dict(request, result="pass", unit_tests=count, processes=report["processes"],
                     measurements=report["measurements"])
-    require(canonical(report) == canonical(expected), "Mesh report and request disagree")
+    require(canonical(report) == canonical(expected), "ASSET-02 report and request disagree")
 
 
 def check_tool(tool):
@@ -96,27 +116,27 @@ def check_tool(tool):
     require(canonical(current) == canonical(tool), "Mesh build receipt differs")
 
 
-def run(args):
+def run(args, checks=MESH):
     native()
     os.chdir(BGFX)
     os.umask(0o077)
     folder = destination(ROOT, args.run)
     if args.verify:
-        report = read_json((folder / REPORT).read_bytes())
+        report = read_json((folder / checks.report).read_bytes())
         request = read_json((folder / "request.json").read_bytes())
-        check_report(folder, args.run, request, report)
+        check_report(folder, args.run, request, report, checks)
         receipt, inputs = schema_receipt(report["schema"]["run"])
         require(canonical(receipt) == canonical(report["schema"]), "Changed ASSET-01 or lighting receipt")
-        require(sorted(report["archive"]["sources"]) == sources(inputs, report["tool"]), "Incomplete source inventory")
+        require(sorted(report["archive"]["sources"]) == sources(inputs, report["tool"], checks), "Incomplete source inventory")
         verify(BGFX, folder / "sources.zip", report["archive"])
         check_tool(report["tool"])
-        verify_cases(folder, report["measurements"])
-        print("Verified", folder / REPORT)
+        checks.verify_cases(folder, report["measurements"])
+        print("Verified", folder / checks.report)
         return 0
 
     folder.parents[1].mkdir(parents=True)
     folder.mkdir(parents=True)
-    report = dict(CONTRACT, run=args.run, result="blocked", command=sys.orig_argv,
+    report = dict(checks.contract, run=args.run, result="blocked", command=sys.orig_argv,
                   utc=datetime.now(timezone.utc).isoformat())
     try:
         meta = metadata()
@@ -127,35 +147,39 @@ def run(args):
         receipt, inputs = schema_receipt(args.schema)
         tool, compiled, linked = build()
         require(tool["config"]["checkout"] == meta["git"]["bgfx"]["head"], "Checkout changed during build")
-        archive = freeze(BGFX, folder / "sources.zip", sources(inputs, tool))
+        archive = freeze(BGFX, folder / "sources.zip", sources(inputs, tool, checks))
         report.update(schema=receipt, tool=tool, compiled=compiled, linked=linked, archive=archive)
         save(folder / "request.json", report)
         report["result"] = "fail"
-        report["measurements"] = measure(folder)
-        verify_cases(folder, report["measurements"])
-        run_command(folder, report, "unit", [sys.executable, *UNIT])
-        report["unit_tests"] = unit_count(folder, report["processes"])
+        report["measurements"] = checks.measure(folder)
+        checks.verify_cases(folder, report["measurements"])
+        run_command(folder, report, "unit", [sys.executable, *checks.unit])
+        report["unit_tests"] = unit_count(folder, report["processes"], checks)
         check_tool(tool)
         verify(BGFX, folder / "sources.zip", archive)
         report["result"] = "pass"
-        check_report(folder, args.run, read_json((folder / "request.json").read_bytes()), report)
+        check_report(folder, args.run, read_json((folder / "request.json").read_bytes()), report, checks)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         if report["result"] == "pass":
             report["result"] = "fail"
         report["error"] = str(exc)
         print(exc, file=sys.stderr)
-    save(folder / REPORT, report)
-    print(report["result"], folder / REPORT)
+    save(folder / checks.report, report)
+    print(report["result"], folder / checks.report)
     return int(report["result"] != "pass")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(description, checks):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("run")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--schema", help="Accepted M4-T01 source run with its M2 and M3 inputs")
     action.add_argument("--verify", action="store_true", help="Check an existing capture without writing")
     try:
-        sys.exit(run(parser.parse_args()))
+        sys.exit(run(parser.parse_args(), checks))
     except (ValueError, KeyError, OSError, TypeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
+
+
+if __name__ == "__main__":
+    main(__doc__, MESH)

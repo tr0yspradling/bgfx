@@ -2,7 +2,9 @@
 // self-contained GLB on stdin. No file or URI resolution happens in this process.
 #define CGLTF_IMPLEMENTATION
 #include "mesh.h"
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string_view>
 
@@ -10,7 +12,7 @@ namespace
 {
     using namespace pbr_assetc;
 
-    bool inspect(Scene& scene, Reads& reads, Diagnostic& error)
+    bool inspect(Scene& scene, Reads& reads, Diagnostic& error, bool tangents)
     {
         uint32_t header[5];
         if (std::fread(header, 1, sizeof(header), stdin) != sizeof(header) || header[2] < sizeof(header)
@@ -28,7 +30,8 @@ namespace
         cgltf_data* source = nullptr;
         if (cgltf_parse(&options, bytes.data(), bytes.size(), &source) != cgltf_result_success)
             return error.fail("structure", "document", "Cannot parse the core scene");
-        const bool ok = process(*source, scene, reads, error);
+        const bool ok = process(*source, scene, reads, error)
+                     && (!tangents || prepareFrames(*source, scene, error));
         cgltf_free(source);
         return ok;
     }
@@ -61,12 +64,14 @@ namespace
     // for a large mesh referenced by many nodes.
     constexpr size_t sampleVertices = 8, sampleIndices = 12;
 
-    void primitive(const Primitive& p)
+    void primitive(const Primitive& p, bool tangents)
     {
         const size_t count = p.attributes.front().values.size();
         std::printf(R"({"material":%zu,"vertex_count":%zu,"index_count":%zu,"bounds":)",
                     p.material, count, p.indices.size());
         bounds(p.bounds);
+        if (tangents)
+            std::printf(R"(,"double_sided":%s)", p.doubleSided ? "true" : "false");
         std::printf(R"(,"indices":)");
         numbers(p.indices, std::min(sampleIndices, p.indices.size()));
         std::printf(R"(,"attributes":{)");
@@ -79,7 +84,53 @@ namespace
         std::printf("}}");
     }
 
-    void emitScene(const Scene& scene)
+    using Samples = std::vector<std::vector<Frame>>;
+
+    // Finish the bounded projection checks before writing any JSON.
+    bool sampleFrames(const Scene& scene, Samples& samples, Diagnostic& error)
+    {
+        samples.resize(scene.instances.size());
+        for (size_t i = 0; i < scene.instances.size(); ++i)
+        {
+            const auto& item = scene.instances[i];
+            const auto& p = scene.meshes[item.mesh].primitives.front();
+            const Attribute* tangents = p.find("TANGENT");
+            if (!tangents)
+                continue;
+            const auto& normals = p.find("NORMAL")->values;
+            samples[i].resize(std::min(sampleVertices, normals.size()));
+            for (size_t j = 0; j < samples[i].size(); ++j)
+                if (!worldFrame(item, normals[j], tangents->values[j], samples[i][j]))
+                    return error.fail("world-tangent", "/nodes/" + std::to_string(item.node),
+                                      "World tangent projection lost precision");
+        }
+        return true;
+    }
+
+    void emitFrames(const std::vector<Frame>& frames, bool doubleSided, const Vec3& probe)
+    {
+        if (frames.empty())
+            return;
+        std::printf(R"(,"frames":)");
+        array(frames.size(), [&](size_t j)
+        {
+            const Frame& frame = frames[j];
+            std::printf(R"({"sign":%d,"tangent":)", frame.sign);
+            numbers(frame.tangent, 3);
+            std::printf(R"(,"bitangent":)");
+            numbers(frame.bitangent, 3);
+            std::printf(R"(,"front":)");
+            numbers(frame.map(probe, false), 3);
+            if (doubleSided)
+            {
+                std::printf(R"(,"back":)");
+                numbers(frame.map(probe, true), 3);
+            }
+            std::putchar('}');
+        });
+    }
+
+    void emitScene(const Scene& scene, const Samples& samples, const Vec3& probe)
     {
         std::printf(R"(,"scene":{"scene":%zu,"bounds":)", scene.scene);
         bounds(scene.bounds);
@@ -90,7 +141,7 @@ namespace
             std::printf(R"({"bounds":)");
             bounds(mesh.bounds);
             std::printf(R"(,"primitives":)");
-            array(mesh.primitives.size(), [&](size_t j) { primitive(mesh.primitives[j]); });
+            array(mesh.primitives.size(), [&](size_t j) { primitive(mesh.primitives[j], !samples.empty()); });
             std::putchar('}');
         });
         std::printf(R"(,"instances":)");
@@ -101,7 +152,13 @@ namespace
             numbers(item.world, 16);
             std::printf(R"(,"bounds":)");
             bounds(item.bounds);
-            for (const auto& attr : scene.meshes[item.mesh].primitives.front().attributes)
+            const Primitive& first = scene.meshes[item.mesh].primitives.front();
+            if (!samples.empty())
+            {
+                std::printf(R"(,"front_face":"%s")", item.parity < 0 ? "cw" : "ccw");
+                emitFrames(samples[i], first.doubleSided, probe);
+            }
+            for (const auto& attr : first.attributes)
             {
                 const bool position = attr.name == "POSITION";
                 if (position || attr.name == "NORMAL")
@@ -121,22 +178,44 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if (argc != 2 || std::string_view(argv[1]) != "--mesh")
+    const bool tangents = argc == 5 && std::string_view(argv[1]) == "--tangents";
+    Vec3 probe{};
+    if (tangents)
     {
-        std::fprintf(stderr, "pbr-assetc: expected --mesh and source-profile GLB on stdin\n");
+        for (int i = 0; i < 3; ++i)
+        {
+            char* end;
+            probe[i] = std::strtod(argv[2+i], &end);
+            if (end == argv[2+i] || *end || !std::isfinite(probe[i]))
+                return 2;
+        }
+        const double scale = std::max({std::abs(probe[0]), std::abs(probe[1]), std::abs(probe[2])});
+        if (scale == 0)
+            return 2;
+        for (double& component : probe)
+            component /= scale;
+        const double magnitude = length(probe);
+        for (double& component : probe)
+            component /= magnitude;
+    }
+    else if (argc != 2 || std::string_view(argv[1]) != "--mesh")
+    {
+        std::fprintf(stderr, "pbr-assetc: expected --mesh or --tangents X Y Z and source-profile GLB on stdin\n");
         return 2;
     }
     Scene scene;
     Reads reads;
     Diagnostic error;
-    const bool ok = inspect(scene, reads, error);
+    Samples samples;
+    const bool ok = inspect(scene, reads, error, tangents)
+                 && (!tangents || sampleFrames(scene, samples, error));
     std::printf(R"({"reads":{"indices":%zu,"attributes":%zu},)", reads.indices, reads.attributes);
     std::printf(R"("limits":{"depth":%zu,"entries":%zu,"elements":%zu,"vertices":%zu,"indices":%zu,)"
                 R"("resource_bytes":%zu,"file_bytes":%zu,"sample_vertices":%zu,"sample_indices":%zu})",
                 maxDepth, maxEntries, maxElements, maxElements, maxIndices, maxBufferBytes, maxJsonBytes,
                 sampleVertices, sampleIndices);
     if (ok)
-        emitScene(scene);
+        emitScene(scene, samples, probe);
     else
         std::printf(R"(,"error":{"code":"%s","at":"%s","message":"%s"})", error.code, error.at.c_str(), error.message);
     std::puts("}");
