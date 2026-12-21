@@ -28,3 +28,7 @@
 #include "shader.cpp"
 #include "topology.cpp"
 #include "vertexlayout.cpp"
+
+#if defined(BGFX_CONFIG_PBR) && BGFX_CONFIG_PBR && !(defined(BGFX_SHARED_LIB_BUILD) && BGFX_SHARED_LIB_BUILD)
+#	include "pbr.cpp"
+#endif

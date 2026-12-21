@@ -11,6 +11,11 @@ newoption {
 }
 
 newoption {
+	trigger = "with-pbr",
+	description = "Enable PBR in the static bgfx library.",
+}
+
+newoption {
 	trigger = "with-sdl",
 	description = "Enable SDL entry.",
 }
@@ -506,6 +511,10 @@ local function userdefines()
 	local BGFX_CONFIG = os.getenv("BGFX_CONFIG")
 	if BGFX_CONFIG then
 		for def in BGFX_CONFIG:gmatch "[^%s:]+" do
+			-- Environment defines reach both libraries and cannot select source files.
+			if def:match("^[%w_]+") == "PBR" and (def ~= "PBR=0" or _OPTIONS["with-pbr"]) then
+				error("Remove PBR from BGFX_CONFIG. Use --with-pbr to enable PBR in the static library.")
+			end
 			table.insert(defines, "BGFX_CONFIG_" .. def)
 		end
 	end

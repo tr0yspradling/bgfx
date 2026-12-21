@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Environment lighting · Material study</title>
+<style>
+:root{color-scheme:dark;--fg:#f1f2f1;--quiet:#aab3be;--edge:#343d46;--warm:#ffba80;--cool:#86d8e7;--ink:#0f1318}
+*{box-sizing:border-box}
+body{margin:auto;padding:34px clamp(16px,3vw,66px);max-width:2120px;background:var(--ink);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+header,.bar,.views,.tools,.under,.play,figcaption,.links,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.bar,.under,figcaption,footer{justify-content:space-between}
+header{border-bottom:1px solid var(--edge);padding-bottom:23px}
+.kicker{color:var(--quiet);letter-spacing:.13em;text-transform:uppercase;font-size:12px;font-weight:650}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,2.4vw,41px);font-weight:630;letter-spacing:-.035em;line-height:1.24;margin-top:3px}
+h2{font-size:22px;letter-spacing:-.02em;margin-bottom:9px}
+p,.quiet{color:var(--quiet)}
+header p{font-size:14px}
+.status{color:var(--warm);margin-left:10px}
+.bar{padding:19px 0 14px}
+button,select{font:inherit;font-size:14px;font-weight:540;line-height:1.25;min-height:37px;padding:8px 13px;color:var(--fg);background:#1b2229;border:1px solid transparent;border-radius:7px;cursor:pointer}
+button:hover,select:hover{background:#303943}
+button[aria-pressed="true"],select.active,#toggle{background:#e6ebed;color:#14191f}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--cool);outline-offset:3px}
+button:disabled{opacity:.48;cursor:default}
+select{max-width:190px}
+button.zoom{font-size:20px;padding:3px 10px;min-width:37px}
+input{accent-color:var(--cool)}
+a{color:#c3d9ec;text-decoration:underline;text-decoration-color:#505e69;text-underline-offset:4px}
+a:hover{color:white;text-decoration-color:currentColor}
+.views,.tools{gap:5px}
+.tools output{display:inline-block;min-width:54px;text-align:center;color:var(--quiet);font-size:13px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:clamp(12px,1.6vw,30px)}
+figure{margin:0;min-width:0}
+figcaption{font-size:15px;padding:8px 0 11px}
+figcaption strong{font-weight:610;display:flex;align-items:center;gap:9px}
+figcaption strong:before{content:"";background:var(--color);border-radius:50%;width:10px;height:10px}
+figcaption a{font-size:13px;color:var(--quiet)}
+figure:first-child{--color:var(--warm)}
+figure:last-child{--color:var(--cool)}
+.viewport{width:100%;position:relative;aspect-ratio:3/2;overflow:hidden;outline:1px solid var(--edge);border-radius:6px;background:#131920}
+.viewport img,video{position:absolute;display:block;inset:0;width:100%;height:100%;user-select:none;-webkit-user-drag:none}
+.viewport.drag{cursor:grab;touch-action:none}
+.viewport.drag:active{cursor:grabbing}
+.under,.play{margin-top:17px;font-size:14px}
+.play{background:#1b2229;padding:10px 14px;border-radius:7px}
+.play input{min-width:120px;flex:1 1 220px}
+.play output{min-width:132px;text-align:right}
+output,td{font-variant-numeric:tabular-nums}
+#message{color:var(--warm)}
+#message:not(:empty){margin:12px 0}
+.notes{border-top:1px solid var(--edge);margin-top:29px;padding:26px 0;gap:5%}
+.notes>div{min-width:0}
+.notes p{max-width:73ch;font-size:15px}
+table{border-collapse:collapse;font-size:14px;width:100%;margin:13px 0}
+th,td{text-align:right;border-bottom:1px solid var(--edge);padding:8px 0}
+th{font-weight:540}
+th:first-child{text-align:left}
+thead th:nth-child(2){color:var(--warm)}
+thead th:nth-child(3){color:var(--cool)}
+.links{font-size:14px;gap:9px 17px;margin:14px 0 22px}
+footer{border-top:1px solid var(--edge);padding-top:20px;font-size:13px;color:var(--quiet)}
+[hidden]{display:none!important}
+@media(max-width:900px){body{padding-top:20px}.two{grid-template-columns:1fr}.notes{gap:14px}button,select{font-size:13px;min-height:39px;padding:8px 11px}.bar{gap:14px}.play input{order:3;flex-basis:100%}.play output{margin-left:auto}}
+</style>
+</head>
+<body>
+<header>
+  <div><div class="kicker">bgfx · M3 · Material study</div><h1>Environment lighting</h1></div>
+  <p>@@DEVICE@@ · Metal <span class="status">Human review pending</span></p>
+</header>
+<main>
+  <div class="bar">
+    <div class="views" role="group" aria-label="Lighting views">
+      <button data-view="" aria-pressed="true">Combined</button>
+      <button data-view="direct">Direct</button>
+      <button data-view="diffuse">Diffuse</button>
+      <button data-view="specular">Specular</button>
+      <button data-view="environment">Environment</button>
+      <button data-view="movie">Rotation</button>
+      <select id="detail" aria-label="More views">
+        <option value="">More views</option>
+        <option value="spheres">Matched spheres</option><option value="plain">Hide labels</option>
+        <optgroup label="Quarter turns"><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></optgroup>
+        <optgroup label="Surface"><option value="normals">Normals</option><option value="base">Base color</option>
+          <option value="inputs">Material inputs</option><option value="horizon">Face diagnostics</option></optgroup>
+        <optgroup label="Environment"><option value="prefilter">Prefilter</option><option value="irradiance">Irradiance</option>
+          <option value="zero">Zero intensity</option><option value="double">Double intensity</option></optgroup>
+      </select>
+    </div>
+    <div class="tools" role="group" aria-label="Linked zoom">
+      <button id="minus" class="zoom" aria-label="Zoom out">−</button><output id="zoom">100%</output>
+      <button id="plus" class="zoom" aria-label="Zoom in">+</button><button id="fit">Fit</button>
+    </div>
+  </div>
+  <div class="two">
+    <figure>
+      <figcaption><strong>Studio</strong><a href="studio.png" target="_blank" rel="noopener">Open original ↗</a></figcaption>
+      <div class="viewport"><img src="studio.png" alt="Studio material study"><video hidden muted playsinline preload="metadata" src="studio.mp4"></video></div>
+    </figure>
+    <figure>
+      <figcaption><strong>Outdoor</strong><a href="outdoor.png" target="_blank" rel="noopener">Open original ↗</a></figcaption>
+      <div class="viewport"><img src="outdoor.png" alt="Outdoor material study"><video hidden muted playsinline preload="metadata" src="outdoor.mp4"></video></div>
+    </figure>
+  </div>
+  <div class="play" hidden>
+    <button id="toggle">Play</button><input id="time" type="range" aria-label="Rotation frame" min="0" max="1439" step="1" value="0">
+    <output id="angle">0.00° · 0.00 s</output>
+  </div>
+  <p id="message" role="status"></p>
+  <div class="under"><p id="explain"></p><p>Zoom in, then drag either view to pan both.</p></div>
+  <section class="two notes">
+    <div>
+      <h2>Sampled reflections</h2>
+      <p>Each object has 20 test pixels selected by normal direction. Each pixel averages four samples.
+      The table shows the worst normalized RMS error across RGB channels and regions against the independent sky integral.</p>
+      <table><thead><tr><th scope="col">Object</th><th scope="col">Studio</th><th scope="col">Outdoor</th></tr></thead>
+      <tbody>@@TABLE@@</tbody></table>
+      <p>Regional limits are 5% in the studio and 10% outdoors. Measurements use linear HDR before display conversion.</p>
+      <div class="links"><a href="regions.csv">Region scores</a><a href="pixels.csv">Pixel coordinates and values</a></div>
+    </div>
+    <div>
+      <h2>What to look for</h2>
+      <p>Track the warm panel and the small sun across the polished knot and chrome sphere. Compare them with the broad red highlight and the ceramic ribs. Watch the glossy end of the strip as the warm panel passes from 137° to 153°.</p>
+      <div class="links"><a href="studio.mp4">Studio movie</a><a href="outdoor.mp4">Outdoor movie</a><a href="strip.csv">Strip measurements</a><a href="review.md" download>Review form (.md)</a></div>
+      <h2>Reference comparisons</h2>
+      <p>The angular tests compare both lighting integrals with Metal. Each sheet includes the original approximation, the revised result, and absolute differences at two gains.</p>
+      <div class="links"><a href="studio-comparison.svg">Studio sheet</a><a href="outdoor-comparison.svg">Outdoor sheet</a>
+        <a href="studio-errors.csv">Studio errors</a><a href="outdoor-errors.csv">Outdoor errors</a></div>
+      <h2>Direct light · M2</h2>
+      <div class="links"><a href="sphere-grid.png">11 × 11 grid</a><a href="grid-rotated.png">Rotated light</a>
+        <a href="grid-diffuse.png">Diffuse</a><a href="grid-specular.png">Specular</a></div>
+      <p>Compare the same pixels against a smooth sphere and against the actual triangle faces. The amplified difference uses the smooth reference.</p>
+      <div class="links"><a href="grid-reference.csv">Smooth sphere</a><a href="grid-faces.csv">Triangle visibility</a><a href="grid-difference.png">1,000× difference</a></div>
+    </div>
+  </section>
+</main>
+<footer>
+  <span>Fixed camera and exposure · Native captures · Local development build</span>
+  <div class="links"><a href="studio-motion.csv">Studio motion</a><a href="outdoor-motion.csv">Outdoor motion</a><a href="manifest.json">Build and file hashes</a></div>
+</footer>
+<script>
+'use strict';
+const get = selector => document.querySelector(selector);
+const list = selector => Array.from(document.querySelectorAll(selector));
+const figures = list('figure'), videos = list('video'), panels = list('.viewport');
+const master = videos[0], follower = videos[1];
+const detail = get('#detail'), slider = get('#time'), toggle = get('#toggle');
+const descriptions = {
+  '': 'The same fixed directional light and exposure in both scenes.',
+  direct: 'The directional light stays fixed. Compare the matching objects under both headers.',
+  diffuse: 'Diffuse reflection from the light and sky. Pure metals have no diffuse term.',
+  specular: 'Single and multiple specular scattering from the light and sky.',
+  environment: 'Only light from the surrounding sky reaches the surfaces.',
+  movie: 'Each 24 s loop contains 1,440 native frames. Use the slider to compare the same angle.',
+  plain: 'Combined lighting with the labels and panorama hidden.',
+  spheres: 'Identical geometry separates the material response from the shape.',
+  normals: 'World-space shading normals after geometric correction.',
+  base: 'Linear base color shown with a single sRGB encoding.',
+  inputs: 'Red shows metallic, green shows roughness and blue shows squared effective roughness.',
+  horizon: 'Red marks invalid views. Green marks light rejection. Blue marks geometric correction.',
+  prefilter: 'Filtered incoming light in the reflection direction, before material response.',
+  irradiance: 'Cosine-weighted incoming light divided by π.',
+  zero: 'Zero sky intensity leaves only the fixed direct light.',
+  double: 'Only the sky contribution, at twice the base intensity.'
+};
+let zoom=1, dx=0, dy=0, drag=null, moving=false, running=false, generation=0;
+function layout() {
+  const max=(zoom-1)*.5;
+  dx=Math.max(-max,Math.min(max,dx));
+  dy=Math.max(-max,Math.min(max,dy));
+  panels.forEach(panel=>{
+    panel.classList.toggle('drag',zoom>1);
+    for (const media of panel.children) {
+      media.style.transform='translate('+dx*100+'%,'+dy*100+'%) scale('+zoom+')';
+    }
+  });
+  get('#zoom').value=(zoom*100)+'%';
+  get('#minus').disabled=zoom===1;
+  get('#plus').disabled=zoom===4;
+}
+function resize(value) {
+  dx*=value/zoom;
+  dy*=value/zoom;
+  zoom=value;
+  layout();
+}
+get('#fit').onclick=()=>resize(1);
+get('#minus').onclick=()=>resize(Math.max(1,zoom-.5));
+get('#plus').onclick=()=>resize(Math.min(4,zoom+.5));
+panels.forEach(panel=>{
+  panel.onpointerdown=event=>{
+    if (zoom===1 || !event.isPrimary) return;
+    panel.setPointerCapture(event.pointerId);
+    drag={x:event.clientX,y:event.clientY,dx,dy};
+  };
+  panel.onpointermove=event=>{
+    if (!drag || !panel.hasPointerCapture(event.pointerId)) return;
+    dx=drag.dx+(event.clientX-drag.x)/panel.clientWidth;
+    dy=drag.dy+(event.clientY-drag.y)/panel.clientHeight;
+    layout();
+  };
+  panel.onlostpointercapture=()=>{drag=null};
+});
+function clock(frame) {
+  slider.value=frame;
+  get('#angle').value=(frame*.25).toFixed(2)+'° · '+(frame/60).toFixed(2)+' s';
+}
+function seek(frame) {
+  clock(frame);
+  for (const video of videos) video.currentTime=frame/60;
+}
+function pause() {
+  generation++;
+  running=false;
+  videos.forEach(video=>video.pause());
+  toggle.textContent='Play';
+  if (moving) seek(Math.min(1439,Math.round(master.currentTime*60)));
+}
+function sync(token) {
+  if (!running || token!==generation) return;
+  if (master.ended || follower.ended) {
+    pause();
+    seek(0);
+    return;
+  }
+  clock(Math.min(1439,Math.floor(master.currentTime*60)));
+  if (Math.abs(follower.currentTime-master.currentTime)>.05) follower.currentTime=master.currentTime;
+  requestAnimationFrame(()=>sync(token));
+}
+toggle.onclick=async()=>{
+  if (running) return pause();
+  if (slider.valueAsNumber>=1439) seek(0);
+  const token=++generation;
+  running=true;
+  toggle.textContent='Pause';
+  try {
+    await Promise.all(videos.map(video=>video.play()));
+    sync(token);
+  } catch (error) {
+    if (generation!==token) return;
+    pause();
+    get('#message').textContent='Playback is unavailable here. Open either original movie in a local video player.';
+  }
+};
+slider.oninput=()=>{
+  const frame=slider.valueAsNumber;
+  pause();
+  seek(frame);
+};
+function choose(view) {
+  pause();
+  moving=view==='movie';
+  get('#message').textContent='';
+  get('.play').hidden=!moving;
+  list('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
+  detail.value=Array.from(detail.options).some(o=>o.value===view)?view:'';
+  detail.classList.toggle('active',!!detail.value);
+  get('#explain').textContent=descriptions[view] || 'The sky has rotated '+view+'° around the vertical axis.';
+  figures.forEach((figure,i)=>{
+    const name=['studio','outdoor'][i];
+    const file=name+(moving?'.mp4':(view?'-'+view:'')+'.png');
+    const image=figure.querySelector('img');
+    image.hidden=moving;
+    videos[i].hidden=!moving;
+    if (!moving) image.src=file;
+    figure.querySelector('a').href=file;
+  });
+  layout();
+}
+for (const button of list('[data-view]')) button.onclick=()=>choose(button.dataset.view);
+detail.onchange=()=>choose(detail.value);
+choose('');
+</script>
+</body>
+</html>

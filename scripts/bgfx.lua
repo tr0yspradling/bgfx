@@ -180,6 +180,19 @@ function bgfxProjectBase(_kind, _defines)
 		path.join(BGFX_DIR, "src/**.bin.h"),
 	}
 
+	local withPbr = _kind == "StaticLib" and _OPTIONS["with-pbr"]
+	if withPbr then
+		defines {
+			"BGFX_CONFIG_PBR=1",
+		}
+	end
+
+	if not withPbr or _OPTIONS["with-amalgamated"] then
+		excludes {
+			path.join(BGFX_DIR, "src/pbr.cpp"),
+		}
+	end
+
 	overridefiles(BGFX_DIR, path.join(BGFX_DIR, "../bgfx-agc"), {
 		path.join(BGFX_DIR, "src/renderer_agc.cpp"),
 		path.join(BGFX_DIR, "src/renderer_agc.h"),

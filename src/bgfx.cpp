@@ -8785,6 +8785,14 @@ namespace bgfx
 		bgfx_allocator_interface_t* m_interface;
 	};
 
+#if defined(BGFX_CONFIG_PBR) && BGFX_CONFIG_PBR && !(defined(BGFX_SHARED_LIB_BUILD) && BGFX_SHARED_LIB_BUILD)
+	// Private API-thread access for the optional static compilation unit.
+	Context& getResourceContext()
+	{
+		return *s_ctx;
+	}
+#endif
+
 } // namespace bgfx
 
 #include "bgfx.idl.inl"

@@ -1,0 +1,41 @@
+"""Offline checks for the development package record."""
+
+import copy
+import unittest
+
+from package_id import package_record
+
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        self.info = dict(arch="arm64", sdk="26.2", compiler={"sha256": "c" * 64},
+                         git={name: {"head": char * 40} for name, char in
+                              (("bgfx", "a"), ("bx", "b"), ("bimg", "c"))},
+                         local_inputs={"src/pbr.cpp": "d" * 64})
+
+    def test_stable_across_run_directories_and_times(self):
+        original = package_record(self.info, "ordinary", "Debug", ["-g"])
+        self.assertRegex(original["build_id"], r"^[0-9a-f]{64}$")
+        self.assertEqual(original["inputs"]["compatibility"],
+                         "pbr-6/bgfx-178/shader-14/environment-1/asset-0")
+        self.info.update(command=["other-run"], utc="later", operator="other")
+        self.info["compiler"]["path"] = "another/path"
+        self.assertEqual(original, package_record(self.info, "ordinary", "Debug", ["-g"]))
+
+    def test_source_and_build_inputs_distinguish_packages(self):
+        def identity(info, route="ordinary", mode="Debug", flags=("-g",)):
+            return package_record(info, route, mode, list(flags))["build_id"]
+
+        original = identity(self.info)
+        for path in (("git", "bgfx", "head"), ("git", "bx", "head"), ("git", "bimg", "head"),
+                     ("local_inputs", "src/pbr.cpp"), ("compiler", "sha256"), ("sdk",), ("arch",)):
+            other = copy.deepcopy(self.info)
+            item = other
+            for key in path[:-1]:
+                item = item[key]
+            item[path[-1]] = "changed"
+            with self.subTest(path=path):
+                self.assertNotEqual(original, identity(other))
+        self.assertNotEqual(original, identity(self.info, mode="Release"))
+        self.assertNotEqual(original, identity(self.info, route="generated"))
+        self.assertNotEqual(original, identity(self.info, flags=("-O3",)))

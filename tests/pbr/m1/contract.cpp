@@ -9,7 +9,7 @@
 namespace
 {
     namespace contract = bgfx::pbr::detail;
-    using contract::Status;
+    using Status = bgfx::pbr::ValidationStatus;
 
     const char* name(Status _status)
     {
@@ -27,6 +27,12 @@ namespace
         case Status::IncompatibleTarget:   return "IncompatibleTarget";
         case Status::UnsupportedColor:     return "UnsupportedColor";
         case Status::UnsupportedDepth:     return "UnsupportedDepth";
+        case Status::InvalidState:         return "InvalidState";
+        case Status::StaleHandle:          return "StaleHandle";
+        case Status::InvalidResource:      return "InvalidResource";
+        case Status::MissingVariant:       return "MissingVariant";
+        case Status::AllocationFailed:     return "AllocationFailed";
+        case Status::DeviceLost:           return "DeviceLost";
         }
         return "Unknown";
     }
@@ -105,10 +111,10 @@ namespace
     {
         // IDs follow the host's execution order, including the ordinary draw.
         const bgfx::ViewId views[] = {3, 0, 2, 1};
-        const contract::FramePlan valid{views, 4, {2560, 1440}, {2560, 1440}};
+        const bgfx::pbr::FramePlan valid{views, 4, {2560, 1440}, {2560, 1440}};
         const bgfx::Caps caps = supported();
         auto attempt = [](const char* _case, const bgfx::Caps* _caps,
-                          const contract::FramePlan& _plan, Status _expected)
+                          const bgfx::pbr::FramePlan& _plan, Status _expected)
         {
             Effects effects;
             const Status actual = contract::prepareChecked(_caps, _plan, [&]()

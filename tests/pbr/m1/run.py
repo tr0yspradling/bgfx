@@ -16,7 +16,7 @@ import sys
 BGFX = Path(__file__).resolve().parents[3]
 FIXTURE = "tests/pbr/m1/contract.cpp"
 INPUTS = (FIXTURE, "tests/pbr/m1/run.py", "src/pbr/contract.inl",
-          "include/bgfx/bgfx.h", "include/bgfx/defines.h")
+          "include/bgfx/pbr.h", "include/bgfx/bgfx.h", "include/bgfx/defines.h")
 FLAGS = ["-arch", "arm64", "-Iinclude", "-Isrc", "-std=c++20", "-Wall", "-Wextra",
          "-Werror", "-pedantic", "-fno-exceptions", "-fno-rtti"]
 MODES = {"Debug": ["-O0", "-g"], "Release": ["-O2", "-DNDEBUG"]}
