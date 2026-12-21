@@ -7,6 +7,8 @@ import re
 
 UPSTREAM = "480b30456b652d39d5bff0e2cdba07755f3bb910"
 COMPATIBILITY = "pbr-6/bgfx-178/shader-14/environment-1/asset-0"
+T03_COMPATIBILITY = "pbr-1/bgfx-178/shader-14/environment-0/asset-0"
+T03_BASE = "c86043ec8d573a93355e5d087beafe0088db30ee"
 
 
 def verify_versions(root):
@@ -21,9 +23,15 @@ def verify_versions(root):
 def package_record(info, route, mode, recipe, *, compatibility=COMPATIBILITY):
     # Include local production changes on top of HEAD. Run paths, times,
     # audits and consumer-only fixtures are not library build inputs.
+    commits = {repo: git["head"] for repo, git in info["git"].items()}
+    if compatibility == T03_COMPATIBILITY:
+        # Only the historical reader requests this frozen profile. It
+        # checks the live ancestry and ZIP before hashing the archived
+        # sources. All six T03 packages were built on the same fork base.
+        commits["bgfx"] = T03_BASE
     inputs = {
         "compatibility": compatibility, "upstream": UPSTREAM,
-        "commits": {repo: git["head"] for repo, git in info["git"].items()},
+        "commits": commits,
         "local": {path: digest for path, digest in info["local_inputs"].items()
                   if not path.startswith("tests/")},
         "target": "macos-" + info["arch"], "sdk": info["sdk"],

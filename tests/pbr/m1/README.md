@@ -427,8 +427,12 @@ python3 -B tests/pbr/m1/run_orientation_macos.py t09-local --hdr
 The T03 through T06 archived prerequisites are the same as for T08.
 The historical reader rechecks the T03 archive, build recipe, six frozen
 library inputs, headers and linked binaries against its revision-1 record.
-It never mixes the old binary with a current PBR header. For the active
-development package use the integrated replay below.
+Revision 1 uses the original fork base
+`c86043ec8d573a93355e5d087beafe0088db30ee` even on a later checkout.
+The reader still checks live ancestry, dependencies, tools and core
+headers. It never mixes the old binary with a current PBR header.
+New development packages use the current fork commit. For those
+packages use the integrated replay below.
 
 The T08 mixed case adds view 23 for three half-float samples above the
 panel. The two strip depths reverse the ramp. View 25 copies the resolved

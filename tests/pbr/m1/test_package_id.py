@@ -22,6 +22,28 @@ class PackageTests(unittest.TestCase):
         self.info["compiler"]["path"] = "another/path"
         self.assertEqual(original, package_record(self.info, "ordinary", "Debug", ["-g"]))
 
+    def test_frozen_t03_identity_after_a_fork_commit(self):
+        def replay(info):
+            return package_record(info, "ordinary", "Release", ["-O3"],
+                                  compatibility="pbr-1/bgfx-178/shader-14/environment-0/asset-0")
+
+        original = copy.deepcopy(self.info)
+        original["git"]["bgfx"]["head"] = "c86043ec8d573a93355e5d087beafe0088db30ee"
+        expected = replay(original)
+        self.assertEqual(expected, replay(self.info))
+        live = package_record(self.info, "ordinary", "Release", ["-O3"])
+        self.assertEqual(live["inputs"]["commits"]["bgfx"], "a" * 40)
+        self.assertNotEqual(expected["build_id"], live["build_id"])
+        for keys in (("git", "bx", "head"), ("git", "bimg", "head"), ("compiler", "sha256"),
+                     ("local_inputs", "src/pbr.cpp")):
+            changed = copy.deepcopy(self.info)
+            item = changed
+            for key in keys[:-1]:
+                item = item[key]
+            item[keys[-1]] = "changed"
+            with self.subTest(keys=keys):
+                self.assertNotEqual(expected["build_id"], replay(changed)["build_id"])
+
     def test_source_and_build_inputs_distinguish_packages(self):
         def identity(info, route="ordinary", mode="Debug", flags=("-g",)):
             return package_record(info, route, mode, list(flags))["build_id"]
