@@ -11,7 +11,7 @@ import sys
 from typing import Callable
 import unittest
 
-from build_asset_macos import RECEIPT, TOOL, build
+from build_asset_macos import CODECS, RECEIPT, TOOL, build
 from experiment import (BGFX, ENV, freeze, metadata, native, output, read_json, require,
                         run_command, save, sha256, verify, verify_inputs)
 from mesh_checks import TOLERANCE, measure, verify_cases
@@ -100,20 +100,22 @@ def unit_count(folder, processes, checks=MESH):
 
 def check_report(folder, run, request, report, checks=MESH):
     require(canonical(request) == canonical(dict(request, **checks.contract, run=run, result="blocked")),
-            "Unexpected ASSET-02 request")
+            "Unexpected asset request")
     count = unit_count(folder, report["processes"], checks)
     expected = dict(request, result="pass", unit_tests=count, processes=report["processes"],
                     measurements=report["measurements"])
-    require(canonical(report) == canonical(expected), "ASSET-02 report and request disagree")
+    require(canonical(report) == canonical(expected), "Asset report and request disagree")
 
 
 def check_tool(tool):
-    require(TOOL.resolve() == TOOL and sha256(TOOL) == tool["sha256"], "Changed mesh executable")
+    require(TOOL.resolve() == TOOL and sha256(TOOL) == tool["sha256"], "Changed asset executable")
+    require(tool["config"]["recipe"]["codecs"] == {p: sha256(BGFX / p) for p in CODECS},
+            "Changed bimg decoder sources")
     current = read_json(RECEIPT.read_bytes())
     # A later commit can leave the measured code, compiler and executable intact.
     # Keep the original checkout in the evidence without requiring it to be HEAD.
     current["config"]["checkout"] = tool["config"]["checkout"]
-    require(canonical(current) == canonical(tool), "Mesh build receipt differs")
+    require(canonical(current) == canonical(tool), "Asset build receipt differs")
 
 
 def run(args, checks=MESH):

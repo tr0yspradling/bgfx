@@ -2,6 +2,7 @@
 // self-contained GLB on stdin. No file or URI resolution happens in this process.
 #define CGLTF_IMPLEMENTATION
 #include "mesh.h"
+#include "textures.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -12,7 +13,7 @@ namespace
 {
     using namespace pbr_assetc;
 
-    bool inspect(Scene& scene, Reads& reads, Diagnostic& error, bool tangents)
+    bool inspect(Scene& scene, Reads& reads, Diagnostic& error, bool tangents, TextureSet* textures)
     {
         uint32_t header[5];
         if (std::fread(header, 1, sizeof(header), stdin) != sizeof(header) || header[2] < sizeof(header)
@@ -31,7 +32,8 @@ namespace
         if (cgltf_parse(&options, bytes.data(), bytes.size(), &source) != cgltf_result_success)
             return error.fail("structure", "document", "Cannot parse the core scene");
         const bool ok = process(*source, scene, reads, error)
-                     && (!tangents || prepareFrames(*source, scene, error));
+                     && (!(tangents || textures) || prepareFrames(*source, scene, error))
+                     && (!textures || prepareTextures(*source, *textures, error));
         cgltf_free(source);
         return ok;
     }
@@ -130,6 +132,54 @@ namespace
         });
     }
 
+    const char* jsonBool(bool value)
+    {
+        return value ? "true" : "false";
+    }
+
+    void emitTextures(const Scene& scene, const TextureSet& set, const Inspection& result)
+    {
+        std::printf(R"(,"scene":{"scene":%zu,"lod":%.17g,"pixels":%zu,"max_pixels":%zu,"max_probes":%zu,)",
+                    scene.scene, result.lod, set.decodedPixels, maxPixels, maxProbes);
+        std::printf(R"("truncated":%s,"normal_fallbacks":%zu,"views":)", jsonBool(result.truncated), result.fallbacks);
+        array(set.views.size(), [&](size_t i)
+        {
+            const auto& view = set.views[i];
+            const auto& base = view.levels.front();
+            const char* role = view.role == Role::Color ? "color" : view.role == Role::Normal ? "normal" : "data";
+            std::printf(R"({"image":%zu,"role":"%s","width":%u,"height":%u,"levels":%zu})",
+                        view.image, role, base.width, base.height, view.levels.size());
+        });
+        std::printf(R"(,"probes":)");
+        array(result.probes.size(), [&](size_t i)
+        {
+            const auto& p = result.probes[i];
+            std::printf(R"({"node":%zu,"mesh":%zu,"primitive":%zu,"vertex":%zu,"material":%zu,"base_color":)",
+                        p.node, p.mesh, p.primitive, p.vertex, p.material);
+            numbers(p.base, 4);
+            std::printf(R"(,"roughness":%.17g,"metallic":%.17g,"occlusion":%.17g,"emissive":)",
+                        p.roughness, p.metallic, p.occlusion);
+            numbers(p.emissive, 3);
+            std::printf(R"(,"normal_fallback":%s,"normal_ts":)", jsonBool(p.fallback));
+            numbers(p.direction, 3);
+            auto face = [&](const Vec3& normal)
+            {
+                std::printf(R"({"color":%s,"shadow":%s,"normal":)", jsonBool(p.colorCovered), jsonBool(p.shadowCovered));
+                numbers(normal, 3);
+                std::putchar('}');
+            };
+            std::printf(R"(,"front":)");
+            face(p.front);
+            std::printf(R"(,"back":)");
+            if (p.doubleSided)
+                face(p.back);
+            else
+                std::printf("null");
+            std::putchar('}');
+        });
+        std::putchar('}');
+    }
+
     void emitScene(const Scene& scene, const Samples& samples, const Vec3& probe)
     {
         std::printf(R"(,"scene":{"scene":%zu,"bounds":)", scene.scene);
@@ -179,8 +229,17 @@ namespace
 int main(int argc, char** argv)
 {
     const bool tangents = argc == 5 && std::string_view(argv[1]) == "--tangents";
+    const bool textures = argc == 3 && std::string_view(argv[1]) == "--textures";
+    Inspection result;
     Vec3 probe{};
-    if (tangents)
+    if (textures)
+    {
+        char* end;
+        result.lod = std::strtod(argv[2], &end);
+        if (end == argv[2] || *end || !std::isfinite(result.lod))
+            return 2;
+    }
+    else if (tangents)
     {
         for (int i = 0; i < 3; ++i)
         {
@@ -200,21 +259,25 @@ int main(int argc, char** argv)
     }
     else if (argc != 2 || std::string_view(argv[1]) != "--mesh")
     {
-        std::fprintf(stderr, "pbr-assetc: expected --mesh or --tangents X Y Z and source-profile GLB on stdin\n");
+        std::fprintf(stderr, "pbr-assetc: expected --mesh, --tangents X Y Z or --textures LOD and core GLB on stdin\n");
         return 2;
     }
     Scene scene;
     Reads reads;
     Diagnostic error;
     Samples samples;
-    const bool ok = inspect(scene, reads, error, tangents)
-                 && (!tangents || sampleFrames(scene, samples, error));
+    TextureSet set;
+    const bool ok = inspect(scene, reads, error, tangents, textures ? &set : nullptr)
+                 && (!tangents || sampleFrames(scene, samples, error))
+                 && (!textures || inspectTextures(set, scene, result, error));
     std::printf(R"({"reads":{"indices":%zu,"attributes":%zu},)", reads.indices, reads.attributes);
     std::printf(R"("limits":{"depth":%zu,"entries":%zu,"elements":%zu,"vertices":%zu,"indices":%zu,)"
                 R"("resource_bytes":%zu,"file_bytes":%zu,"sample_vertices":%zu,"sample_indices":%zu})",
                 maxDepth, maxEntries, maxElements, maxElements, maxIndices, maxBufferBytes, maxJsonBytes,
                 sampleVertices, sampleIndices);
-    if (ok)
+    if (ok && textures)
+        emitTextures(scene, set, result);
+    else if (ok)
         emitScene(scene, samples, probe);
     else
         std::printf(R"(,"error":{"code":"%s","at":"%s","message":"%s"})", error.code, error.at.c_str(), error.message);

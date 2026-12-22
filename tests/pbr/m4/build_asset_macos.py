@@ -15,8 +15,11 @@ from experiment import BGFX, CXX, ENV, MODES, native, read_json, require, sha256
 
 
 SOURCE = Path("tools/pbr-assetc")
-UNITS = {name: SOURCE / (name + ".cpp") for name in ("main", "mesh", "scene", "tangents")}
+UNITS = {name: SOURCE / (name + ".cpp") for name in
+         ("main", "mesh", "scene", "tangents", "image", "sampling", "textures")}
 UNITS["tangentspace"] = Path("3rdparty/meshoptimizer/src/tangentspace.cpp")
+CODECS = {"../bimg/3rdparty/" + path for path in
+          ("lodepng/lodepng.cpp", "lodepng/lodepng.h", "stb/stb_image.h")}
 ROOT = BGFX / ".build/osx-arm64"
 TOOL = ROOT / "bin/pbr-assetcRelease"
 OBJECTS = ROOT / "obj/Release/pbr-assetc"
@@ -28,8 +31,8 @@ def dependencies(flags, unit):
     listing = capture(*flags, "-MM", "-MT", "t", source)
     require(listing.startswith("t: "), "unexpected dependency listing")
     paths = shlex.split(listing[3:].replace("\\\n", " "))
-    require(str(source) in paths and all((BGFX / p).resolve().is_relative_to(BGFX)
-                                         and not Path(p).is_absolute() for p in paths),
+    require(str(source) in paths and all(not Path(p).is_absolute() and (
+            (BGFX / p).resolve().is_relative_to(BGFX) or p in CODECS) for p in paths),
             "unexpected host include")
     return {p: sha256(BGFX / p) for p in sorted(set(paths))}
 
@@ -42,12 +45,16 @@ def inputs():
         repos[name] = dict(head=capture(*git, "rev-parse", "HEAD"),
                            status=capture(*git, "status", "--porcelain"))
     verify_inputs(repos)
-    flags = [*CXX, *MODES["release"], "-I3rdparty"]
+    flags = [*CXX, *MODES["release"], "-I3rdparty", "-I../bimg/3rdparty"]
     recipe = dict(flags=flags, builder=sha256(__file__),
                   compiler_sha256=sha256(capture("xcrun", "--find", "clang++")),
                   sdk=capture("xcrun", "--show-sdk-version"),
                   sdk_build=capture("xcrun", "--show-sdk-build-version"))
     deps = {unit: dependencies(flags, unit) for unit in UNITS}
+    # Keep the fork's source archive rooted inside bgfx. Bind sibling codec
+    # inputs by their hashes and the verified bimg revision in the receipt.
+    recipe["codecs"] = {p: files.pop(p) for files in deps.values() for p in sorted(CODECS.intersection(files))}
+    require(recipe["codecs"].keys() == CODECS, "missing pinned image decoder")
     require(any("3rdparty/cgltf/cgltf.h" in files for files in deps.values()), "missing cgltf")
     return dict(recipe=recipe, dependencies=deps, checkout=repos["bgfx"]["head"],
                 pins={name: repos[name]["head"] for name in ("bx", "bimg")})

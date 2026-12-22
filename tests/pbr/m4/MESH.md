@@ -5,8 +5,9 @@ accepts the [ASSET-01 subset](README.md). The [C++ mesh stage](../../../tools/pb
 validates and decodes local geometry. The [scene pass](../../../tools/pbr-assetc/scene.cpp)
 retains a transform and a conservative world bound per instance.
 Use the [tangent stage](TANGENTS.md) to prepare local frames and
-inspect instance winding. Inspection emits diagnostic JSON. Image
-decoding, prepared packages and rendering are separate tasks.
+inspect instance winding. The [texture stage](TEXTURES.md) adds pixel
+decoding and material probes. Inspection emits diagnostic JSON.
+Prepared packages and rendering are separate tasks.
 
 ## Run on Apple Silicon
 
