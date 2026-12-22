@@ -9,7 +9,7 @@ int main(int argc,char** argv)
     using namespace bgfx::pbr;
     using S=ValidationStatus;
     CHECK(argc==7);
-    static_assert(kInterfaceRevision==6);
+    static_assert(kInterfaceRevision==7);
     static_assert(unsigned(LightingMode::SourceRadiance)==16 && unsigned(LightingMode::SpecularTotal)==20);
     Context* context=nullptr;
     Caps c{};

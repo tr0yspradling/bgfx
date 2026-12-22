@@ -1,6 +1,7 @@
 #pragma once
 
 #include <bgfx/pbr.h>
+#include <memory>
 
 namespace bgfx::pbr
 {
@@ -74,6 +75,36 @@ namespace bgfx::pbr
             uint32_t generation = 0;
             bool occupied = false;
         };
+
+        // Only a complete scene is reachable through the context. The same
+        // ownership path handles interrupted uploads and normal retirement.
+        constexpr uint16_t kAssetSlots = 8;
+        struct AssetStorage
+        {
+            AssetInfo info{};
+            std::unique_ptr<AssetPrimitive[]> primitives;
+            std::unique_ptr<AssetInstance[]> instances;
+            std::unique_ptr<AssetMaterial[]> materials;
+            std::unique_ptr<AssetTexture[]> textures;
+
+            ~AssetStorage()
+            {
+                if (textures)
+                    for (uint32_t i = info.textureCount; i > 0; --i)
+                        if (isValid(textures[i-1].handle))
+                            bgfx::destroy(textures[i-1].handle);
+                if (isValid(info.indices))
+                    bgfx::destroy(info.indices);
+                if (isValid(info.vertices))
+                    bgfx::destroy(info.vertices);
+            }
+        };
+
+        struct AssetSlot
+        {
+            std::unique_ptr<AssetStorage> active;
+            uint32_t generation = 0;
+        };
     }
 
     struct Context
@@ -84,6 +115,7 @@ namespace bgfx::pbr
         detail::MaterialSlot materials[detail::kMaterialSlots]{};
         detail::SurfaceSlot surfaces[detail::kSurfaceSlots]{};
         detail::EnvironmentSlot environments[detail::kEnvironmentSlots]{};
+        detail::AssetSlot assets[detail::kAssetSlots]{};
         detail::LightingPipeline pipeline{};
         Lighting lighting{};
         bool lit = false;
@@ -175,6 +207,11 @@ namespace bgfx::pbr::detail
             for (TextureHandle h : env.info.textures)
                 if (h.idx == _handle.idx)
                     return false;
+        for (const auto& slot : _ctx.assets)
+            if (slot.active)
+                for (uint32_t i = 0; i < slot.active->info.textureCount; ++i)
+                    if (slot.active->textures[i].handle.idx == _handle.idx)
+                        return false;
         for (const TextureSlot& slot : _ctx.textures)
             if (slot.handle.idx == _handle.idx)
                 return false;

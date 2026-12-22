@@ -13,6 +13,19 @@ namespace bgfx
 // A live program also has to expose the expected fragment bindings.
 namespace bgfx::pbr::detail
 {
+    // Include existing assets and resources pending retirement. Allocation
+    // can still fail if another API user consumes space after this check.
+    bool assetCapacity(const VertexLayout& _layout, uint32_t _textures)
+    {
+        auto& device = bgfx::getResourceContext();
+        BGFX_MUTEX_SCOPE(device.m_resourceApiLock);
+        return device.m_vertexBufferHandle.getNumHandles() < BGFX_CONFIG_MAX_VERTEX_BUFFERS
+            && device.m_indexBufferHandle.getNumHandles() < BGFX_CONFIG_MAX_INDEX_BUFFERS
+            && device.m_textureHandle.getNumHandles() + _textures <= BGFX_CONFIG_MAX_TEXTURES
+            && (device.m_layoutHandle.getNumHandles() < BGFX_CONFIG_MAX_VERTEX_LAYOUTS
+                || isValid(device.m_vertexLayoutRef.find(_layout.m_hash)));
+    }
+
     bool checkBindings(ProgramHandle _program, const char* const* _names, uint16_t _count,
                        uint16_t _samplerMask, uint16_t _cubeMask)
     {

@@ -133,6 +133,10 @@ namespace bgfx::pbr::detail
             : k >= 4096 && k <= 65536 && hasPeak && std::abs(length2-1) < 1.e-6;
     }
 
+    // Schema, material, coordinates, diffuse, specular, basis, sampler,
+    // profile, compact emitter convention and number of payloads.
+    constexpr uint32_t kEnvironmentVersions[] = {1,1,1,2,2,2,2,1,1,EnvironmentTextureCount};
+
     inline bool checkEnvironment(const EnvironmentPackage& _package, const EnvironmentIdentity& _expected,
                                  EnvironmentSlot& _out)
     {
@@ -143,11 +147,8 @@ namespace bgfx::pbr::detail
                 && !std::memcmp(result,sha,32);
         };
         const uint8_t* p = _package.index.data;
-        // Schema, material, coordinates, diffuse, specular, basis, sampler,
-        // profile, compact emitter convention and number of payloads.
-        constexpr uint32_t versions[] = {1,1,1,2,2,2,2,1,1,EnvironmentTextureCount};
         if (!_package.sha256 || !matches(_package.index,436,_expected.indexSha256)
-        ||  std::memcmp(p,"PBRENV01",8) || !sameWords(p+8,versions) || std::memcmp(p+48,_expected.key,32))
+        ||  std::memcmp(p,"PBRENV01",8) || !sameWords(p+8,kEnvironmentVersions) || std::memcmp(p+48,_expected.key,32))
             return false;
         for (unsigned i = 0; i < 7; ++i)
             if (littleFloat(p+80+4*i) != float(.06+.94*i/6))

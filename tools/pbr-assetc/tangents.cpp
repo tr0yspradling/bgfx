@@ -177,8 +177,11 @@ namespace pbr_assetc
                 auto& p = primitives[j];
                 const auto* material = source.meshes[i].primitives[j].material;
                 p.doubleSided = material && material->double_sided;
+                p.generatedNormal = !p.find("NORMAL");
                 if (!faces(p, budget, path, error))
                     return false;
+                // Flat normals invalidate even an authored tangent.
+                p.generatedTangent = !p.find("TANGENT") && material && material->normal_texture.texture;
                 if (const auto* t = p.find("TANGENT"))
                 {
                     if (!authored(p, t->values, path, error))

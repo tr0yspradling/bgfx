@@ -2,7 +2,7 @@
 // self-contained GLB on stdin. No file or URI resolution happens in this process.
 #define CGLTF_IMPLEMENTATION
 #include "mesh.h"
-#include "textures.h"
+#include "sections.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -230,6 +230,7 @@ int main(int argc, char** argv)
 {
     const bool tangents = argc == 5 && std::string_view(argv[1]) == "--tangents";
     const bool textures = argc == 3 && std::string_view(argv[1]) == "--textures";
+    const bool sections = argc == 2 && std::string_view(argv[1]) == "--sections";
     Inspection result;
     Vec3 probe{};
     if (textures)
@@ -257,9 +258,9 @@ int main(int argc, char** argv)
         for (double& component : probe)
             component /= magnitude;
     }
-    else if (argc != 2 || std::string_view(argv[1]) != "--mesh")
+    else if (!sections && (argc != 2 || std::string_view(argv[1]) != "--mesh"))
     {
-        std::fprintf(stderr, "pbr-assetc: expected --mesh, --tangents X Y Z or --textures LOD and core GLB on stdin\n");
+        std::fprintf(stderr, "pbr-assetc: expected --sections, --mesh, --tangents X Y Z or --textures LOD and core GLB on stdin\n");
         return 2;
     }
     Scene scene;
@@ -267,9 +268,16 @@ int main(int argc, char** argv)
     Diagnostic error;
     Samples samples;
     TextureSet set;
-    const bool ok = inspect(scene, reads, error, tangents, textures ? &set : nullptr)
+    const bool ok = inspect(scene, reads, error, tangents, (textures || sections) ? &set : nullptr)
                  && (!tangents || sampleFrames(scene, samples, error))
                  && (!textures || inspectTextures(set, scene, result, error));
+    if (sections)
+    {
+        if (ok && writeSections(scene, set, error))
+            return 0;
+        std::fprintf(stderr, "%s at %s: %s\n", error.code, error.at.c_str(), error.message);
+        return 1;
+    }
     std::printf(R"({"reads":{"indices":%zu,"attributes":%zu},)", reads.indices, reads.attributes);
     std::printf(R"("limits":{"depth":%zu,"entries":%zu,"elements":%zu,"vertices":%zu,"indices":%zu,)"
                 R"("resource_bytes":%zu,"file_bytes":%zu,"sample_vertices":%zu,"sample_indices":%zu})",

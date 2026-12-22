@@ -4,7 +4,8 @@ This CPU reference defines source profile 1 for A01 and A02. Run it
 before implementing or changing an offline compiler. It reads the
 declared scene and encoded resources. It produces no runtime package,
 decodes no mesh attributes or pixels and issues no rendering commands.
-The reviewed library compatibility string still ends in `asset-0`.
+The source study used `asset-0`. The [scene loader](#load-a-prepared-scene)
+uses interface 7 and `asset-1`.
 
 ## Run the checks
 
@@ -13,7 +14,7 @@ uses only the standard library and a temporary directory. The path
 checks include creating a symbolic link.
 
 ```sh
-python3 -B -m unittest discover -s tests/pbr/m4 -v
+python3 -B -m unittest discover -s tests/pbr/m4 -p 'test_schema*.py' -v
 ```
 
 The Apple Silicon evidence runner also needs the native M2/M3 Python
@@ -104,6 +105,67 @@ share the buffer byte budget. These are fixture limits.
 
 The [lighting check](run_schema.py) verifies the revision-6 study,
 material and environment versions, both baked indices and the matched
-lookup bytes. Later checks cover element strides, recomputed bounds,
-world transforms, texture decoding, prepared package compatibility
-and upload rollback.
+lookup bytes. Later checks cover [mesh data](MESH.md), [tangent
+frames](TANGENTS.md), [material textures](TEXTURES.md) and scene loading.
+
+## Load a prepared scene
+
+On Apple Silicon, use the pinned siblings and Xcode tools. Run the
+[offline packer](../../../tools/pbr-assetc/asset_pack.py) from the
+fork root with a supported glTF or GLB and a new output directory.
+Select the scene with `--scene INDEX` if needed.
+
+```sh
+python3 -B tools/pbr-assetc/asset_pack.py room.glb prepared-room
+```
+
+The tool writes `scene.bin` and a separate build record in `manifest.json`.
+Use the matching compiler and runtime. Schema 1 stores little-endian
+vertices, 32-bit indices, primitives, instances, materials, texture
+views, mip layouts and linear RGBA32F texels. It supports static
+triangles, up to 256 texture views and a 256 MiB package.
+
+Read the whole binary into memory. On the bgfx API thread between
+frames, pass its bytes to the [public API](../../../include/bgfx/pbr.h).
+
+```cpp
+namespace pbr = bgfx::pbr;
+pbr::AssetRef scene{};
+pbr::AssetInfo info{};
+if (pbr::loadAsset(context, {data, byteCount}, scene) == pbr::ValidationStatus::Ok)
+{
+    if (pbr::inspectAsset(context, scene, info) == pbr::ValidationStatus::Ok)
+    {
+        // Use the borrowed handles, instance transforms and material records.
+    }
+    // Between frames, after the last draw using this scene.
+    (void)pbr::destroyAsset(context, scene);
+}
+```
+
+`data` is a pointer to immutable bytes and `byteCount` is their 32-bit
+length. The loader copies the upload data before it returns. The host
+advances frames. Each context owns up to eight scenes. Only use the
+borrowed records and handles while the scene and context are live.
+Bind each primitive's vertex range with its matching index range.
+Indices start at zero within that vertex range. Materials refer to
+texture views by index. A missing map uses `UINT32_MAX`.
+
+### Replay on Metal
+
+Use a fresh evidence ID and the name of the built-in GPU. The runner
+reuses the normal Release tool and library. It needs an active display.
+
+```sh
+python3 -B tests/pbr/m4/run_scene.py scene-local01 --device "Apple M3 Max"
+```
+
+The [runner](run_scene.py) compares plain and painted fixtures from
+both containers. The [CPU check](scene.cpp) compares the eight upload
+copies with the prepared painted scene. The [Metal check](scene_macos.mm)
+loads the identical GLB-derived bytes, checks the buffers, two instances
+and five map bindings, and reads all six texture levels back. After
+unload, the eleven resource counters must match their starting values.
+Keep `.build/m4/<id>/evidence/M4/load-scene.json` with its sources,
+packages and logs. This measures resource loading. Rendering the
+furnished scene belongs to a later task.

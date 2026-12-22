@@ -76,6 +76,7 @@ namespace pbr_assetc
         std::vector<uint32_t> indices;
         Bounds bounds;
         bool doubleSided = false;
+        bool generatedNormal = false, generatedTangent = false;
 
         const Attribute* find(std::string_view name) const
         {

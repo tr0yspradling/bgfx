@@ -6,8 +6,8 @@
 namespace bgfx::pbr
 {
     /// Compare against BuildInfo::packageCompatibility before using
-    /// any descriptor. Revision 6 adds rotated environment lighting.
-    inline constexpr uint32_t kInterfaceRevision = 6;
+    /// any descriptor. Revision 7 adds prepared scene loading.
+    inline constexpr uint32_t kInterfaceRevision = 7;
 
     /// Static library identity. This layout is frozen for getBuildInfo().
     /// An incompatible layout requires a new query symbol. Check the two
@@ -241,20 +241,101 @@ namespace bgfx::pbr
     [[nodiscard]] ValidationStatus createSurface(Context&, const SurfaceVertex*, uint32_t _count, SurfaceRef& _out);
     [[nodiscard]] ValidationStatus destroySurface(Context&, SurfaceRef);
 
-    /// Environment schema 1. All byte ranges are immutable and borrowed
-    /// only for the duration of validation or replacement. Supply a bounded
-    /// SHA-256 implementation that writes 32 bytes and makes no bgfx calls.
+    /// Immutable bytes borrowed only for the duration of the call.
     struct PackageBytes
     {
         const uint8_t* data = nullptr;
         uint32_t size = 0;
     };
 
+    struct AssetRef
+    {
+        uint64_t epoch = 0;
+        uint32_t generation = 0;
+        uint16_t slot = UINT16_MAX;
+    };
+
+    struct AssetBounds
+    {
+        float minimum[3], maximum[3];
+    };
+
+    struct AssetPrimitive
+    {
+        enum Flags : uint32_t
+        {
+            Tangent = 1, UV0 = 2, UV1 = 4, Color = 8, DoubleSided = 16,
+            GeneratedNormal = 32, GeneratedTangent = 64
+        };
+        uint32_t mesh, primitive, material, flags;
+        uint32_t firstVertex, vertexCount, firstIndex, indexCount;
+        AssetBounds bounds;
+    };
+
+    struct AssetInstance
+    {
+        uint32_t node, mesh, firstPrimitive, primitiveCount;
+        float world[16]; //!< Column-major, in meters.
+        int32_t parity; //!< Sign of the world transform determinant.
+        AssetBounds bounds;
+    };
+
+    struct AssetBinding
+    {
+        uint32_t texture; //!< Index into AssetInfo::textures, UINT32_MAX for a missing map.
+        uint32_t uv, wrapS, wrapT, magFilter, minFilter; //!< glTF sampler values.
+    };
+
+    struct AssetMaterial
+    {
+        enum Map { BaseColor, MetallicRoughness, Occlusion, Normal, Emission, Count };
+        float baseColor[4], metallic, roughness, occlusionStrength, normalScale, emissive[3], alphaCutoff;
+        bool masked;
+        AssetBinding maps[Count];
+    };
+
+    struct AssetTexture
+    {
+        enum class Role { Color, Data, Normal };
+        TextureHandle handle = BGFX_INVALID_HANDLE;
+        uint32_t image;
+        Role role; //!< Linear RGBA32F. Normal RGB is already signed.
+        uint32_t width, height, levels;
+    };
+
+    /// Immutable views borrowed until asset or context destruction or device loss.
+    /// Do not modify, destroy or register the underlying bgfx handles.
+    /// One packed float stream contains position3, normal3, tangent4, UV0/1
+    /// (two components each) and color4. Indices are uint32 local to each
+    /// primitive. Bind the corresponding vertex and index ranges together.
+    struct AssetInfo
+    {
+        VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
+        IndexBufferHandle indices = BGFX_INVALID_HANDLE;
+        uint32_t scene = 0, vertexCount = 0, indexCount = 0;
+        uint32_t primitiveCount = 0, instanceCount = 0, materialCount = 0, textureCount = 0;
+        const AssetPrimitive* primitives = nullptr;
+        const AssetInstance* instances = nullptr;
+        const AssetMaterial* materials = nullptr;
+        const AssetTexture* textures = nullptr;
+        AssetBounds bounds{};
+    };
+
+    /// Between frames, load a schema 1 scene.bin from the matching offline
+    /// tool. Pass an empty reference. The context owns up to eight scenes.
+    /// The caller may release the package bytes as soon as this returns.
+    [[nodiscard]] ValidationStatus loadAsset(Context&, PackageBytes, AssetRef& _out);
+    [[nodiscard]] ValidationStatus inspectAsset(Context&, AssetRef, AssetInfo& _out);
+    /// After the last use, between frames. Clears the reference on success.
+    [[nodiscard]] ValidationStatus destroyAsset(Context&, AssetRef& _ref);
+
     enum EnvironmentTexture : uint8_t
     {
         SourceCube, DiffuseCube, SpecularCube, BasisTable, CompactTable, EnvironmentTextureCount
     };
 
+    /// Environment schema 1. Supply a bounded SHA-256 implementation
+    /// that writes 32 bytes and makes no bgfx calls.
     struct EnvironmentPackage
     {
         PackageBytes index{}; //!< environment.bin, little endian

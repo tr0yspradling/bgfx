@@ -7,6 +7,7 @@
 #include "pbr/materials.inl"
 #include "pbr/lighting.inl"
 #include "pbr/environment.inl"
+#include "pbr/assets.inl"
 
 #if defined(BGFX_PBR_BUILD_ID) != defined(BGFX_PBR_FORK_COMMIT)
 #   error "Provide both the PBR package build ID and fork commit"
@@ -24,7 +25,7 @@ namespace bgfx::pbr
             "", "", // Local builds without a package must not claim its identity.
 #endif
             kInterfaceRevision, BGFX_API_VERSION, 14, // PBR interface, bgfx API, shader binary
-            1, 0,                    // Environment schema 1, no asset reader
+            1, 1,                    // Environment and prepared scene schemas
         };
         return info;
     }

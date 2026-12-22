@@ -17,7 +17,7 @@ class PackageTests(unittest.TestCase):
         original = package_record(self.info, "ordinary", "Debug", ["-g"])
         self.assertRegex(original["build_id"], r"^[0-9a-f]{64}$")
         self.assertEqual(original["inputs"]["compatibility"],
-                         "pbr-6/bgfx-178/shader-14/environment-1/asset-0")
+                         "pbr-7/bgfx-178/shader-14/environment-1/asset-1")
         self.info.update(command=["other-run"], utc="later", operator="other")
         self.info["compiler"]["path"] = "another/path"
         self.assertEqual(original, package_record(self.info, "ordinary", "Debug", ["-g"]))

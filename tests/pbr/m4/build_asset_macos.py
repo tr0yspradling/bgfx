@@ -16,7 +16,7 @@ from experiment import BGFX, CXX, ENV, MODES, native, read_json, require, sha256
 
 SOURCE = Path("tools/pbr-assetc")
 UNITS = {name: SOURCE / (name + ".cpp") for name in
-         ("main", "mesh", "scene", "tangents", "image", "sampling", "textures")}
+         ("main", "mesh", "scene", "tangents", "image", "sampling", "textures", "sections")}
 UNITS["tangentspace"] = Path("3rdparty/meshoptimizer/src/tangentspace.cpp")
 CODECS = {"../bimg/3rdparty/" + path for path in
           ("lodepng/lodepng.cpp", "lodepng/lodepng.h", "stb/stb_image.h")}

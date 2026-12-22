@@ -16,6 +16,10 @@ namespace
     unsigned deviceQueries, failTextureAt, failCopyAt;
     unsigned textures, framebuffers, attempts, copies, updates, commands;
     unsigned uniforms, buffers, litSubmissions, stages;
+    // A copy is consumed by exactly one buffer creation or mip update.
+    bool traceUploads, pendingCopy;
+    unsigned indices;
+    void (*observeCopy)(const void*, uint32_t);
     bgfx::TextureHandle lastBasis = BGFX_INVALID_HANDLE, lastWhite = BGFX_INVALID_HANDLE;
     bool live[256];
     uint16_t skyUniform, rotationUniform, sunUniform, peakUniform;
@@ -38,8 +42,16 @@ namespace bgfx
             return nullptr;
         static uint8_t pixels[16777304];
         static Memory memory{pixels, 0};
-        CHECK(size == 4 || size == 256*256*16 || size == 3*32 || size == sizeof(pixels)
-              || size == 49220 || size == 4194140 || size == 1048644 || size == 262212);
+        if (traceUploads)
+        {
+            CHECK(!pendingCopy && data && size && size <= sizeof(pixels));
+            pendingCopy = true;
+            if (observeCopy)
+                observeCopy(data, size);
+        }
+        else
+            CHECK(size == 4 || size == 256*256*16 || size == 3*32 || size == sizeof(pixels)
+                  || size == 49220 || size == 4194140 || size == 1048644 || size == 262212);
         memory.size = size;
         std::memcpy(pixels, data, size);
         ++copies;
@@ -49,7 +61,13 @@ namespace bgfx
                          uint16_t height, const Memory* mem, uint16_t)
     {
         CHECK(live[h.idx]);
-        if (w == 256)
+        if (traceUploads)
+        {
+            CHECK(observedFormat[h.idx] == TextureFormat::RGBA32F && pendingCopy);
+            CHECK(mem->size == uint32_t(w)*height*16);
+            pendingCopy = false;
+        }
+        else if (w == 256)
         {
             CHECK(height == 256 && mem->size == 256*256*16);
             lastBasis = h;
@@ -149,6 +167,7 @@ namespace bgfx
         ||  (format == TextureFormat::D24S8 && fault == Fault::Depth)
         ||  (format == TextureFormat::RGBA8 && fault == Fault::Upload))
             return BGFX_INVALID_HANDLE;
+        CHECK(serial < 255);
         ++textures;
         live[++serial] = true;
         observedFormat[serial] = format;
@@ -167,6 +186,13 @@ namespace bgfx
         "s_pbrSource","s_pbrIrradiance","s_pbrSpecular","s_pbrCompact","u_pbrRotation","u_pbrSun","u_pbrPeak"};
     namespace pbr::detail
     {
+        bool assetCapacity(const VertexLayout& layout, uint32_t count)
+        {
+            CHECK(traceUploads && layout.getStride() == 72);
+            return count + textures <= deviceCaps->limits.maxTextures
+                && buffers < deviceCaps->limits.maxVertexBuffers && indices < deviceCaps->limits.maxIndexBuffers;
+        }
+
         bool checkBindings(ProgramHandle h, const char* const* names, uint16_t count,
                            uint16_t samplers, uint16_t cubes)
         {
@@ -212,12 +238,34 @@ namespace bgfx
         m_stride += 4*n;
         return *this;
     }
-    void VertexLayout::end() { CHECK(m_stride == 32); }
+    void VertexLayout::end() { CHECK(m_stride == (traceUploads ? 72 : 32)); }
+    IndexBufferHandle createIndexBuffer(const Memory* mem, uint16_t flags)
+    {
+        CHECK(traceUploads && pendingCopy && mem->size % 12 == 0 && flags == BGFX_BUFFER_INDEX32);
+        pendingCopy = false;
+        CHECK(serial < 255);
+        ++indices;
+        live[++serial] = true;
+        return {serial};
+    }
+    void destroy(IndexBufferHandle ib)
+    {
+        CHECK(ib.idx < 256 && live[ib.idx] && indices);
+        live[ib.idx] = false;
+        --indices;
+    }
     VertexBufferHandle createVertexBuffer(const Memory* mem, const VertexLayout& layout, uint16_t)
     {
-        CHECK(mem->size == 96 && layout.getStride() == 32);
+        if (traceUploads)
+        {
+            CHECK(pendingCopy && mem->size % 72 == 0 && layout.getStride() == 72);
+            pendingCopy = false;
+        }
+        else
+            CHECK(mem->size == 96 && layout.getStride() == 32);
         if (fault == Fault::Vertex)
             return BGFX_INVALID_HANDLE;
+        CHECK(serial < 255);
         ++buffers;
         live[++serial] = true;
         return {serial};
