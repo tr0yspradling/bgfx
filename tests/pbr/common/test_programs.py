@@ -187,7 +187,7 @@ int main(int argc, char** argv) {
         shutil.rmtree(self.path.parent)
         self.path.parent.mkdir()
         for name in self.specs:
-            for target in ("surface", "linear", "swapped", "environment"):
+            for target in programs.SURFACE_NAMES:
                 with self.subTest(name=name, target=target):
                     pair = {}
                     for stage, entry in self.variants["programs"]["entries"][name].items():
@@ -198,12 +198,30 @@ int main(int argc, char** argv) {
                     self.path.write_text(json.dumps(pack))
                     digest = programs.sha256(self.path)
                     self.env["PBR_PROGRAMS_SHA256"] = digest
-                    self.probe("single", target, expected=0 if name == "surface" and target != "environment" else 1)
+                    compatible = name == "surface" and target in ("surface", "linear", "swapped")
+                    self.probe("single", target, expected=0 if compatible else 1)
                     if target == "surface" and name == "surface":
                         pair["fragment"]["bindings"] = {}
                         self.path.write_text(json.dumps(pack))
                         self.env["PBR_PROGRAMS_SHA256"] = programs.sha256(self.path)
                         self.probe("single", target)
+
+    def test_punctual(self):
+        vs, fs, varying, _ = self.specs["surface"]
+        for name, extra, offset in (("punctual", [], 96), ("punctual-environment", ["PBR_ENVIRONMENT=2"], 208)):
+            with self.subTest(name=name):
+                folder = self.cwd / name
+                report = {}
+                spec = vs, fs, varying, ["PBR_GEOMETRY=1", "PBR_PUNCTUAL=1"] + extra
+                programs.compile_programs(folder, "1"*64, {name: spec}, report)
+                bindings = report["programs"]["entries"][name]["fragment"]["bindings"]
+                self.assertEqual(bindings.get("u_pbrLocal"), [2, 24, offset, 24, 0, 0, 0])
+                shutil.rmtree(self.path.parent)
+                self.env = programs.stage_programs(folder, self.cwd, report)
+                self.probe("single", name, expected=0)
+                with self.assertRaisesRegex(ValueError, "binding"):
+                    programs.compile_programs(folder / "legacy", "1"*64,
+                                              {name: (vs, fs, varying, extra)}, {})
 
     def test_environment_revision(self):
         vs,fs,varying,_ = self.specs["surface"]

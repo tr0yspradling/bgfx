@@ -22,7 +22,8 @@ namespace
     void (*observeCopy)(const void*, uint32_t);
     bgfx::TextureHandle lastBasis = BGFX_INVALID_HANDLE, lastWhite = BGFX_INVALID_HANDLE;
     bool live[256];
-    uint16_t skyUniform, rotationUniform, sunUniform, peakUniform;
+    uint16_t skyUniform, rotationUniform, sunUniform, peakUniform, localUniform;
+    float lastLocal[96];
     bgfx::TextureHandle boundTextures[7]{};
     float lastRotation[4], lastSun[4], lastPeak[4];
     float lastSky[4];
@@ -31,6 +32,13 @@ namespace
     uint16_t serial;
     enum class Fault { None, Color, Depth, InvalidPair, Framebuffer, Upload, Basis, Uniform, Copy, Vertex, Conflict, FloatColor, UnsupportedTexture };
     Fault fault;
+
+    bool environmentBindings()
+    {
+        const unsigned core = uniforms - unsigned(live[localUniform]);
+        CHECK(core == 9 || core == 16);
+        return core == 16;
+    }
 }
 
 namespace bgfx
@@ -95,8 +103,9 @@ namespace bgfx
     {
         if (uniforms)
         {
-            CHECK(stage < (uniforms == 16 ? 7 : 3) && live[sampler.idx] && live[texture.idx]);
-            if (stage < 2 || uniforms != 16)
+            const bool environment = environmentBindings();
+            CHECK(stage < (environment ? 7 : 3) && live[sampler.idx] && live[texture.idx]);
+            if (stage < 2 || !environment)
                 CHECK(texture.idx == (stage == 2 ? lastBasis.idx : lastWhite.idx));
             if (stage == 2 || stage == 6)
                 CHECK(flags == (BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP));
@@ -123,7 +132,7 @@ namespace bgfx
         CHECK(id == 9 && flags == BGFX_DISCARD_ALL);
         if (uniforms)
         {
-            if (uniforms == 16)
+            if (environmentBindings())
                 CHECK(program.idx == 5 && stages == 127 && commands >= 19);
             else
                 CHECK(program.idx == 4 && stages == 7 && commands >= 11);
@@ -194,8 +203,9 @@ namespace bgfx
         }
 
         bool checkBindings(ProgramHandle h, const char* const* names, uint16_t count,
-                           uint16_t samplers, uint16_t cubes)
+                           uint16_t samplers, uint16_t cubes, const char* extra, uint16_t vectors)
         {
+            CHECK(!extra || (!std::strcmp(extra,"u_pbrLocal") && vectors == 24));
             CHECK((count == 9 && samplers == 7 && !cubes)
                || (count == 16 && samplers == (7 | (15 << 9)) && cubes == (7 << 9)));
             if (isValid(h) && (count == 16) != (h.idx == 5))
@@ -208,6 +218,14 @@ namespace bgfx
 
     UniformHandle createUniform(const char* name, UniformType::Enum type, uint16_t n)
     {
+        if (!std::strcmp(name,"u_pbrLocal"))
+        {
+            CHECK(n == 24 && type == UniformType::Vec4);
+            ++uniforms;
+            localUniform = ++serial;
+            live[serial] = true;
+            return {serial};
+        }
         unsigned index = 0;
         while (index < 16 && std::strcmp(expectedNames[index],name))
             ++index;
@@ -278,13 +296,14 @@ namespace bgfx
     }
     void Encoder::setUniform(UniformHandle h, const void* values, uint16_t n)
     {
-        CHECK(live[h.idx] && n == 1);
+        CHECK(live[h.idx] && n == (h.idx == localUniform ? 24 : 1));
+        if (h.idx == localUniform) std::memcpy(lastLocal,values,sizeof(lastLocal));
         if (h.idx == rotationUniform) std::memcpy(lastRotation,values,sizeof(lastRotation));
         if (h.idx == sunUniform) std::memcpy(lastSun,values,sizeof(lastSun));
         if (h.idx == peakUniform) std::memcpy(lastPeak,values,sizeof(lastPeak));
         if (h.idx == skyUniform)
             std::memcpy(lastSky, values, sizeof(lastSky));
-        for (unsigned i=0;i<4;++i)
+        for (unsigned i=0;i<4u*n;++i)
             CHECK(std::isfinite(static_cast<const float*>(values)[i]));
         ++commands;
     }

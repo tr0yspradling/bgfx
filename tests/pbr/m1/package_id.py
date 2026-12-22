@@ -6,7 +6,7 @@ import re
 
 
 UPSTREAM = "480b30456b652d39d5bff0e2cdba07755f3bb910"
-COMPATIBILITY = "pbr-7/bgfx-178/shader-14/environment-1/asset-1"
+COMPATIBILITY = "pbr-8/bgfx-178/shader-14/environment-1/asset-2"
 T03_COMPATIBILITY = "pbr-1/bgfx-178/shader-14/environment-0/asset-0"
 T03_BASE = "c86043ec8d573a93355e5d087beafe0088db30ee"
 

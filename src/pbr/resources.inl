@@ -36,6 +36,7 @@ namespace bgfx::pbr
             TextureHandle white = BGFX_INVALID_HANDLE;
             TextureHandle table = BGFX_INVALID_HANDLE;
             bool packaged = false;
+            UniformHandle local = BGFX_INVALID_HANDLE;
             enum Index
             {
                 Base, Data, Basis, Paint, Material, Eye, Light, Lux, Sky,
@@ -52,6 +53,8 @@ namespace bgfx::pbr
 
         inline void retire(const LightingPipeline& _pipeline)
         {
+            if (isValid(_pipeline.local))
+                bgfx::destroy(_pipeline.local);
             for (auto h : _pipeline.uniforms)
                 if (isValid(h))
                     bgfx::destroy(h);
@@ -60,6 +63,13 @@ namespace bgfx::pbr
             if (isValid(_pipeline.table))
                 bgfx::destroy(_pipeline.table);
         }
+
+        struct LocalLights
+        {
+            static constexpr uint16_t vectors = 3*kMaxLocalLights;
+            float data[vectors][4]{};
+            uint32_t count = 0;
+        };
 
         constexpr uint16_t kEnvironmentSlots = 8;
         struct EnvironmentSlot
@@ -86,6 +96,7 @@ namespace bgfx::pbr
             std::unique_ptr<AssetInstance[]> instances;
             std::unique_ptr<AssetMaterial[]> materials;
             std::unique_ptr<AssetTexture[]> textures;
+            PunctualLight lights[1+kMaxLocalLights]{};
 
             ~AssetStorage()
             {
@@ -118,6 +129,7 @@ namespace bgfx::pbr
         detail::AssetSlot assets[detail::kAssetSlots]{};
         detail::LightingPipeline pipeline{};
         Lighting lighting{};
+        detail::LocalLights local{};
         bool lit = false;
         FrameTargets targets{};
         TextureFormat::Enum colorFormat = TextureFormat::RGBA16F;

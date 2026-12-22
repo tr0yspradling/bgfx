@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -99,11 +100,62 @@ def core_material(row):
     return out
 
 
-def core_glb(source, scene, *, tangents=False, pixels=False):
-    """Use the checked core fallback only. No encoded URI or extension reaches cgltf."""
+PUNCTUAL = "KHR_lights_punctual"
+
+
+def light_record(obj, at):
+    """Copy only the validated fields that cgltf will consume."""
+    def number(value, path, high=3.4028234663852886e38):
+        check(type(value) in (int, float) and 0 <= value <= high
+              and (value == 0 or value >= 2**-126), "light-value", at + path,
+              f"Expected a nonnegative normal float or zero up to {high}")
+        return value
+
+    kind = obj.get("type")
+    check(kind in ("directional", "point", "spot"), "light-type", at + "/type",
+          "Expected directional, point or spot")
+    color = obj.get("color", [1, 1, 1])
+    check(isinstance(color, list) and len(color) == 3, "light-value", at + "/color",
+          "Expected linear RGB")
+    row = dict(type=kind, intensity=number(obj.get("intensity", 1), "/intensity"),
+               color=[number(c, f"/color/{i}", 1) for i, c in enumerate(color)])
+    if "range" in obj:
+        distance = number(obj["range"], "/range")
+        check(kind != "directional" and distance > 0, "light-range", at + "/range",
+              "Only point and spot lights can specify a positive range")
+        row["range"] = distance
+    if kind == "spot":
+        spot = obj.get("spot")
+        check(isinstance(spot, dict), "light-cone", at + "/spot", "Expected a spot object")
+        inner = number(spot.get("innerConeAngle", 0), "/spot/innerConeAngle", math.pi/2)
+        outer = number(spot.get("outerConeAngle", math.pi/4), "/spot/outerConeAngle", math.pi/2)
+        check(inner < outer, "light-cone", at + "/spot", "Inner angle must precede outer angle")
+        row["spot"] = dict(innerConeAngle=inner, outerConeAngle=outer)
+    else:
+        check("spot" not in obj, "light-cone", at + "/spot", "Unexpected cone on a non-spot light")
+    return row
+
+
+def add_lights(doc, core):
+    at = "/extensions/" + PUNCTUAL
+    payload = doc.get("extensions", {}).get(PUNCTUAL)
+    check(payload is not None and "lights" in payload, "lights", at, "Missing lights array")
+    lights = [light_record(obj, f"{at}/lights/{i}")
+              for i, obj in enumerate(objects(payload, "lights", at))]
+    for i, node in enumerate(doc["nodes"]):
+        ref = node.get("extensions", {}).get(PUNCTUAL)
+        if ref is not None:
+            path = f"/nodes/{i}{at}/light"
+            light = index(ref.get("light"), lights, path)
+            core["nodes"][i]["extensions"] = {PUNCTUAL: dict(light=light)}
+    core.update(extensionsUsed=[PUNCTUAL], extensions={PUNCTUAL: dict(lights=lights)})
+
+
+def core_glb(source, scene, *, tangents=False, pixels=False, lights=False):
+    """Pass only supported fields and resolved resources to cgltf."""
     root = source.parent.resolve()
     doc, binary = read_container(source)
-    warnings = schema.declarations(doc)
+    warnings = schema.declarations(doc, supported=(PUNCTUAL,) if lights else ())
     views, remaining = buffer_views(root, doc, binary)
     view_budget = LIMITS["resource_bytes"] - sum(map(len, views))
     check(view_budget >= 0, "limit", "/bufferViews", "Total view bytes exceed the processing budget")
@@ -164,6 +216,8 @@ def core_glb(source, scene, *, tangents=False, pixels=False):
             if "normalTexture" in material:
                 core["textures"] = [{}]
                 dest["normalTexture"] = dict(index=0, texCoord=material["normalTexture"]["texCoord"])
+    if lights and PUNCTUAL in doc.get("extensionsUsed", []):
+        add_lights(doc, core)
     header = json.dumps(core, separators=(",", ":"), allow_nan=False).encode()
     check(len(header) <= LIMITS["file_bytes"], "limit", "document", "Core JSON exceeds budget")
     header += b" " * (-len(header) % 4)

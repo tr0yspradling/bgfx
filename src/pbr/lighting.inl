@@ -1,6 +1,7 @@
 #pragma once
 
 #include "materials.inl"
+#include <limits>
 
 namespace bgfx::pbr::detail
 {
@@ -109,7 +110,8 @@ namespace bgfx::pbr::detail
     }
 
     // Read-only access to the device registry lives alongside the bgfx API.
-    bool checkBindings(ProgramHandle, const char* const*, uint16_t, uint16_t, uint16_t);
+    bool checkBindings(ProgramHandle, const char* const*, uint16_t, uint16_t, uint16_t, const char*, uint16_t);
+    constexpr const char* kLocalName = "u_pbrLocal";
     constexpr const char* kLightingNames[] = {
         "s_pbrBase", "s_pbrData", "s_pbrBasis", "u_pbrPaint", "u_pbrMaterial",
         "u_pbrEye", "u_pbrLight", "u_pbrLux", "u_pbrSky",
@@ -122,9 +124,11 @@ namespace bgfx::pbr::detail
     struct LightingBindings
     {
         uint16_t count, samplers, cubes;
-        bool matches(ProgramHandle _program) const
+        bool matches(ProgramHandle _program, LightVariant _variant) const
         {
-            return checkBindings(_program,kLightingNames,count,samplers,cubes);
+            const char* extra = _variant == LightVariant::Punctual ? kLocalName : nullptr;
+            return _variant <= LightVariant::Punctual
+                && checkBindings(_program,kLightingNames,count,samplers,cubes,extra,LocalLights::vectors);
         }
     };
 
@@ -137,7 +141,7 @@ namespace bgfx::pbr::detail
                          : LightingBindings{P::Source,direct,0};
     }
 
-    inline bool allocatePipeline(LightingPipeline& _out, const ReflectanceBasis* _basis)
+    inline bool allocatePipeline(LightingPipeline& _out, const ReflectanceBasis* _basis, LightVariant _variant)
     {
         _out.packaged = !_basis;
         const auto bindings = lightingBindings(_out.packaged);
@@ -148,6 +152,12 @@ namespace bgfx::pbr::detail
             if (!isValid(_out.uniforms[i]))
                 return false;
         }
+        if (_variant == LightVariant::Punctual)
+        {
+            _out.local = createUniform(kLocalName,UniformType::Vec4,LocalLights::vectors);
+            if (!isValid(_out.local))
+                return false;
+        }
         const uint32_t white = 0xffffffff;
         return uploadSquare(_out.white,TextureFormat::RGBA8,1,&white,sizeof(white))
             && (!_basis || uploadSquare(_out.table,TextureFormat::RGBA32F,256,_basis->rgba,_basis->bytes));
@@ -155,17 +165,18 @@ namespace bgfx::pbr::detail
 
     inline bool environmentSupported(const Caps&);
 
-    inline ValidationStatus preflight(Context& _ctx, bool _packaged)
+    inline ValidationStatus preflight(Context& _ctx, bool _packaged, LightVariant _variant)
     {
         if (deviceLost(_ctx))
             return ValidationStatus::DeviceLost;
         if (_ctx.recording)
             return ValidationStatus::InvalidState;
-        return lightingBindings(_packaged).matches(BGFX_INVALID_HANDLE)
+        return lightingBindings(_packaged).matches(BGFX_INVALID_HANDLE,_variant)
             ? ValidationStatus::Ok : ValidationStatus::MissingVariant;
     }
 
-    inline ValidationStatus configure(Context& _ctx, ProgramHandle _program, const ReflectanceBasis* _basis)
+    inline ValidationStatus configure(Context& _ctx, ProgramHandle _program, const ReflectanceBasis* _basis,
+                                      LightVariant _variant)
     {
         if (deviceLost(_ctx))
             return ValidationStatus::DeviceLost;
@@ -177,7 +188,7 @@ namespace bgfx::pbr::detail
         if (_basis && !validBasis(*_basis))
             return ValidationStatus::InvalidResource;
         const auto bindings = lightingBindings(!_basis);
-        if (caps.limits.maxUniforms < bindings.count
+        if (caps.limits.maxUniforms < bindings.count + uint32_t(_variant == LightVariant::Punctual)
         ||  !(caps.formats[TextureFormat::RGBA8] & BGFX_CAPS_FORMAT_TEXTURE_2D)
         ||  !isTextureValid(0,false,1,TextureFormat::RGBA8,BGFX_TEXTURE_NONE))
             return ValidationStatus::UnsupportedColor;
@@ -190,11 +201,11 @@ namespace bgfx::pbr::detail
         }
         else if (!environmentSupported(caps))
             return ValidationStatus::UnsupportedColor;
-        if (!bindings.matches(_program))
+        if (!bindings.matches(_program,_variant))
             return ValidationStatus::MissingVariant;
         LightingPipeline next;
         next.program = _program;
-        if (!allocatePipeline(next,_basis))
+        if (!allocatePipeline(next,_basis,_variant))
         {
             retire(next);
             return ValidationStatus::AllocationFailed;
@@ -211,7 +222,7 @@ namespace bgfx::pbr::detail
         if (!_ctx.pipeline.packaged)
         {
             if (ref.epoch || ref.generation || ref.slot != UINT16_MAX
-            ||  _frame.mode > LightingMode::EnvironmentSpecular)
+            ||  (_frame.mode >= LightingMode::SourceRadiance && _frame.mode <= LightingMode::SpecularTotal))
                 return ValidationStatus::MissingVariant;
             return ValidationStatus::Ok;
         }
@@ -236,6 +247,76 @@ namespace bgfx::pbr::detail
         return ValidationStatus::Ok;
     }
 
+    // Prepare the three vec4s per local source once, before any draw.
+    // An explicit list owns the directional slot too, including an absent sun.
+    inline ValidationStatus snapshotLights(Lighting& _frame, LocalLights& _local,
+                                            const PunctualLight* _lights, uint32_t _count)
+    {
+        if (_count > kMaxLocalLights+1)
+            return ValidationStatus::LightLimit;
+        if (_count && !_lights)
+            return ValidationStatus::InvalidResource;
+        using Type = PunctualLight::Type;
+        bool sun = false;
+        _frame.toLight[0] = _frame.toLight[1] = 0;
+        _frame.toLight[2] = 1;
+        for (float& x : _frame.illuminance)
+            x = 0;
+        double maximum[3]{};
+        for (uint32_t i = 0; i < _count; ++i)
+        {
+            PunctualLight light = _lights[i];
+            const bool directional = light.type == Type::Directional;
+            const bool spot = light.type == Type::Spot;
+            if (directional ? sun : _local.count == kMaxLocalLights)
+                return ValidationStatus::LightLimit;
+            if (light.type > Type::Spot || !(light.intensity >= 0) || !std::isfinite(light.intensity)
+            ||  !(light.range >= 0) || !std::isfinite(light.range) || (directional && light.range != 0)
+            ||  ((spot || directional) && !direction(light.direction)))
+                return ValidationStatus::InvalidResource;
+            for (unsigned j = 0; j < 3; ++j)
+            {
+                if (!normalized(light.color[j]) || !std::isfinite(light.position[j]))
+                    return ValidationStatus::InvalidResource;
+                light.color[j] *= light.intensity;
+                // The shader clamps the inverse-square denominator at (1 cm)^2.
+                maximum[j] += double(light.color[j]) * (directional ? 1 : 10000);
+                if (maximum[j] > std::numeric_limits<float>::max()
+                ||  maximum[j]*_frame.storageScale > std::numeric_limits<float>::max())
+                    return ValidationStatus::InvalidResource;
+            }
+            if (directional)
+            {
+                sun = true;
+                for (unsigned j = 0; j < 3; ++j)
+                {
+                    _frame.toLight[j] = -light.direction[j];
+                    _frame.illuminance[j] = light.color[j];
+                }
+                continue;
+            }
+            auto* row = _local.data + 3*_local.count++;
+            for (unsigned j = 0; j < 3; ++j)
+            {
+                row[0][j] = light.position[j];
+                row[1][j] = light.color[j];
+                row[2][j] = spot ? light.direction[j] : 0;
+            }
+            row[0][3] = light.range;
+            row[2][3] = -2; // Outside the cosine domain marks an omnidirectional source.
+            if (spot)
+            {
+                const float inner = light.innerConeAngle, outer = light.outerConeAngle;
+                if (!(inner >= 0 && inner < outer && outer <= 1.5707963268f))
+                    return ValidationStatus::InvalidResource;
+                row[1][3] = std::cos(inner);
+                row[2][3] = std::cos(outer);
+                if (row[1][3] <= row[2][3])
+                    return ValidationStatus::InvalidResource;
+            }
+        }
+        return ValidationStatus::Ok;
+    }
 }
 
 namespace bgfx::pbr
@@ -302,25 +383,47 @@ namespace bgfx::pbr
 
     ValidationStatus preflightLighting(Context& _ctx)
     {
-        return detail::preflight(_ctx,false);
+        return preflightLighting(_ctx,LightVariant::Directional);
+    }
+
+    ValidationStatus preflightLighting(Context& _ctx, LightVariant _variant)
+    {
+        return detail::preflight(_ctx,false,_variant);
     }
 
     ValidationStatus preflightEnvironmentLighting(Context& _ctx)
     {
-        return detail::preflight(_ctx,true);
+        return preflightEnvironmentLighting(_ctx,LightVariant::Directional);
+    }
+
+    ValidationStatus preflightEnvironmentLighting(Context& _ctx, LightVariant _variant)
+    {
+        return detail::preflight(_ctx,true,_variant);
     }
 
     ValidationStatus configureLighting(Context& _ctx, ProgramHandle _program, const ReflectanceBasis& _basis)
     {
-        return detail::configure(_ctx,_program,&_basis);
+        return configureLighting(_ctx,_program,_basis,LightVariant::Directional);
+    }
+
+    ValidationStatus configureLighting(Context& _ctx, ProgramHandle _program, const ReflectanceBasis& _basis,
+                                       LightVariant _variant)
+    {
+        return detail::configure(_ctx,_program,&_basis,_variant);
     }
 
     ValidationStatus configureEnvironmentLighting(Context& _ctx, ProgramHandle _program)
     {
-        return detail::configure(_ctx,_program,nullptr);
+        return configureEnvironmentLighting(_ctx,_program,LightVariant::Directional);
     }
 
-    ValidationStatus setLighting(Context& _ctx, const Lighting& _value)
+    ValidationStatus configureEnvironmentLighting(Context& _ctx, ProgramHandle _program, LightVariant _variant)
+    {
+        return detail::configure(_ctx,_program,nullptr,_variant);
+    }
+
+    static ValidationStatus snapshotLighting(Context& _ctx, const Lighting& _value, bool _explicitList,
+                                              const PunctualLight* _lights, uint32_t _count)
     {
         if (detail::deviceLost(_ctx))
             return ValidationStatus::DeviceLost;
@@ -329,10 +432,20 @@ namespace bgfx::pbr
         if (!isValid(_ctx.pipeline.program))
             return ValidationStatus::MissingVariant;
         Lighting frame = _value;
-        if (frame.mode > LightingMode::SpecularTotal || frame.scattering > Scattering::Compensated
-        ||  !detail::direction(frame.toLight)
+        if (frame.mode > LightingMode::LightDiagnostics || frame.scattering > Scattering::Compensated
         ||  (frame.orthographic && !detail::direction(frame.eye))
         ||  !(frame.storageScale > 0) || !std::isfinite(frame.storageScale))
+            return ValidationStatus::InvalidResource;
+        if ((_explicitList || frame.mode >= LightingMode::Illuminance) && !isValid(_ctx.pipeline.local))
+            return ValidationStatus::MissingVariant;
+        detail::LocalLights local;
+        if (_explicitList)
+        {
+            const auto status = detail::snapshotLights(frame,local,_lights,_count);
+            if (status != ValidationStatus::Ok)
+                return status;
+        }
+        else if (!detail::direction(frame.toLight))
             return ValidationStatus::InvalidResource;
         for (float x : frame.eye)
             if (!std::isfinite(x))
@@ -347,8 +460,19 @@ namespace bgfx::pbr
         if (status != ValidationStatus::Ok)
             return status;
         _ctx.lighting = frame;
+        _ctx.local = local;
         _ctx.lit = true;
         return ValidationStatus::Ok;
+    }
+
+    ValidationStatus setLighting(Context& _ctx, const Lighting& _value)
+    {
+        return snapshotLighting(_ctx,_value,false,nullptr,0);
+    }
+
+    ValidationStatus setLighting(Context& _ctx, const Lighting& _value, const PunctualLight* _lights, uint32_t _count)
+    {
+        return snapshotLighting(_ctx,_value,true,_lights,_count);
     }
 
     ValidationStatus submitLit(Context& _ctx, Encoder& _encoder, const LitDraw& _draw)
@@ -376,7 +500,7 @@ namespace bgfx::pbr
         };
         const float factors[] = {m.metallic,m.roughness,float(f.mode),f.storageScale};
         const float eye[] = {f.eye[0],f.eye[1],f.eye[2],f.orthographic ? 0.0f : 1.0f};
-        const float light[] = {f.toLight[0],f.toLight[1],f.toLight[2],0};
+        const float light[] = {f.toLight[0],f.toLight[1],f.toLight[2],float(_ctx.local.count)};
         const float lux[] = {f.illuminance[0],f.illuminance[1],f.illuminance[2],0};
         const float sky[] = {f.uniformSky[0],f.uniformSky[1],f.uniformSky[2],
                              f.scattering == Scattering::Compensated ? 1.0f : 0.0f};
@@ -410,6 +534,8 @@ namespace bgfx::pbr
         _encoder.setUniform(u[P::Light],light);
         _encoder.setUniform(u[P::Lux],lux);
         _encoder.setUniform(u[P::Sky],sky);
+        if (isValid(pipe.local))
+            _encoder.setUniform(pipe.local,_ctx.local.data,detail::LocalLights::vectors);
         _encoder.setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                         | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_CULL_CW);
         _encoder.submit(_ctx.scene,pipe.program,0,BGFX_DISCARD_ALL);

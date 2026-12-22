@@ -19,6 +19,14 @@ uniform vec4 u_pbrSky;
 #   include "indirect.sh"
 #endif
 
+#if PBR_PUNCTUAL
+#   if PBR_PUNCTUAL != 1 || !PBR_GEOMETRY
+#       error Punctual lighting requires revision 1 and geometric normals
+#   endif
+// Each source stores position/range, candela/inner cosine and axis/outer cosine.
+uniform vec4 u_pbrLocal[24];
+#endif
+
 #if PBR_GEOMETRY
 vec3 pbrScaledEdge(vec3 edge)
 {
@@ -85,17 +93,68 @@ void main()
     vec3 diffuse = vec3_splat(0.0);
     vec3 directSingle = vec3_splat(0.0);
     vec3 directMultiple = vec3_splat(0.0);
-    if (valid && facing && !degenerate)
+#if PBR_PUNCTUAL
+    vec3 illuminance = vec3_splat(0.0);
+    int count = int(u_pbrLight.w);
+    vec3 diagnostics = vec3(0.0, 0.0, float(count));
+    // Evaluate the sun first. Keep its horizon flags for diagnostic mode 8.
+    for (int index = 0; index <= count; ++index)
     {
-        vec2 incident = pbrLookup(nl, roughness).xy;
-        vec3 flux = u_pbrLux.rgb * nl;
-        directSingle = flux * pbrDirectSingle(n, v, sum * inversesqrt(length2), nv, nl,
-                                             alpha, paint.rgb, metal);
-        // Table validation checks that the average deficit survives
-        // packing. Its strictly positive value is shared across this row.
-        directMultiple = flux * multiple * (pbrLoss(incident) / (3.141592653589793 * (1.0 - meanEnergy)));
-        diffuse = flux * diffuseBudget * (pbrAvailable(incident, kd) /
-                  (3.141592653589793 * pbrAvailable(basis.zw, kd)));
+        vec3 intensity = u_pbrLux.rgb;
+        bool visible = facing;
+        if (index > 0)
+        {
+            int base = (index - 1) * 3;
+            vec4 source = u_pbrLocal[base];
+            vec4 power = u_pbrLocal[base + 1];
+            vec4 axis = u_pbrLocal[base + 2];
+            vec3 delta = source.xyz - v_world;
+            float d2 = dot(delta, delta);
+            if (d2 == 0.0)
+            {
+                diagnostics.r += 1.0;
+                continue;
+            }
+            // Guard only inverse square. Range and cone use actual distance.
+            if (d2 < 0.0001)
+                diagnostics.g += 1.0;
+            l = delta * inversesqrt(d2);
+            nl = clamp(dot(n, l), 0.0, 1.0);
+            visible = nv > 0.0 && nl > 0.0 && dot(geometric, l) > 0.0;
+            sum = v + l;
+            length2 = dot(sum, sum);
+            float weight = 1.0 / max(d2, 0.0001);
+            if (source.w > 0.0)
+            {
+                float ratio = min(sqrt(d2) / source.w, 1.0);
+                float square = ratio * ratio;
+                float taper = 1.0 - square * square;
+                weight *= taper * taper;
+            }
+            if (axis.w != -2.0)
+                weight *= smoothstep(axis.w, power.w, -dot(axis.xyz, l));
+            intensity = power.rgb * weight;
+        }
+#else
+    {
+        bool visible = facing;
+        vec3 intensity = u_pbrLux.rgb;
+#endif
+        if (valid && visible && length2 >= 1.0e-12)
+        {
+            vec2 incident = pbrLookup(nl, roughness).xy;
+            vec3 flux = intensity * nl;
+#if PBR_PUNCTUAL
+            illuminance += flux;
+#endif
+            directSingle += flux * pbrDirectSingle(n, v, sum * inversesqrt(length2), nv, nl,
+                                                   alpha, paint.rgb, metal);
+            // Table validation checks that the average deficit survives
+            // packing. Its strictly positive value is shared across this row.
+            directMultiple += flux * multiple * (pbrLoss(incident) / (3.141592653589793 * (1.0 - meanEnergy)));
+            diffuse += flux * diffuseBudget * (pbrAvailable(incident, kd) /
+                       (3.141592653589793 * pbrAvailable(basis.zw, kd)));
+        }
     }
     vec3 skyDiffuse = vec3_splat(0.0);
     vec3 skySingle = vec3_splat(0.0);
@@ -178,6 +237,10 @@ void main()
         if (occluded) result.g = 0.5;
         if (fallback && !(facing && degenerate)) result.b = 0.5;
     }
+#endif
+#if PBR_PUNCTUAL
+    if (mode == 21) result = vec4(illuminance, 1.0);
+    if (mode == 22) result = vec4(diagnostics, 1.0);
 #endif
     gl_FragColor = result;
 }

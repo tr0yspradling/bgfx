@@ -27,9 +27,10 @@ namespace bgfx::pbr::detail
     }
 
     bool checkBindings(ProgramHandle _program, const char* const* _names, uint16_t _count,
-                       uint16_t _samplerMask, uint16_t _cubeMask)
+                       uint16_t _samplerMask, uint16_t _cubeMask, const char* _extra, uint16_t _vectors)
     {
         const auto samplers = uint16_t(std::popcount(_samplerMask));
+        const uint16_t total = _count + (_extra ? 1 : 0);
         auto& device = bgfx::getResourceContext();
         BGFX_MUTEX_SCOPE(device.m_resourceApiLock);
         const ShaderRef* fs = nullptr;
@@ -41,21 +42,23 @@ namespace bgfx::pbr::detail
             if (pr.m_refCount <= 0 || !isValid(pr.m_fsh) || 0 != device.m_shaderRef[pr.m_vsh.idx].m_num)
                 return false;
             fs = &device.m_shaderRef[pr.m_fsh.idx];
-            if (fs->m_num != _count || fs->m_numSamplers != samplers)
+            if (fs->m_num != total || fs->m_numSamplers != samplers)
                 return false;
         }
 
         uint16_t missing = 0;
-        for (uint16_t ii = 0; ii < _count; ++ii)
+        for (uint16_t ii = 0; ii < total; ++ii)
         {
-            const uint16_t idx = device.m_uniformHashMap.find(bx::hash<bx::HashMurmur2A>(_names[ii]) );
+            const char* name = ii == _count ? _extra : _names[ii];
+            const uint16_t length = ii == _count ? _vectors : 1;
+            const uint16_t idx = device.m_uniformHashMap.find(bx::hash<bx::HashMurmur2A>(name) );
             if (kInvalidHandle == idx)
             {
                 ++missing;
                 continue;
             }
             const UniformRef& u = device.m_uniformRef[idx];
-            if (0 != bx::strCmp(u.m_name, _names[ii]) || 1 != u.m_num || UniformFreq::Draw != u.m_freq
+            if (0 != bx::strCmp(u.m_name, name) || length != u.m_num || UniformFreq::Draw != u.m_freq
             ||  u.m_type != ((_samplerMask & (1u << ii)) != 0 ? UniformType::Sampler : UniformType::Vec4) )
                 return false;
             if (nullptr != fs)

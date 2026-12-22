@@ -53,6 +53,34 @@ namespace pbr_assetc
             return world;
         }
 
+        bool appendLight(const cgltf_light& src, const Matrix& world, Scene& out,
+                         const std::string& path, Diagnostic& error)
+        {
+            const bool sun = src.type == cgltf_light_type_directional;
+            const bool spot = src.type == cgltf_light_type_spot;
+            const auto sameClass = [sun](const Light& light) { return (light.type == 0) == sun; };
+            if (std::count_if(out.lights.begin(), out.lights.end(), sameClass) >= (sun ? 1 : 8))
+                return error.fail("light-limit", path, sun ? "Maximum 1 directional light per scene"
+                                                           : "Maximum 8 point and spot lights combined per scene");
+
+            // Check the parsed float angles, including cosine rounding on the runtime path.
+            if (spot && !(std::cos(src.spot_inner_cone_angle) > std::cos(src.spot_outer_cone_angle)))
+                return error.fail("light-cone", path, "Cone cosines must remain distinct in float32");
+
+            Vec3 direction{0, 0, -1};
+            if (src.type != cgltf_light_type_point)
+            {
+                direction = axis(world, 2);
+                const double magnitude = length(direction);
+                for (auto& component : direction)
+                    component /= -magnitude;
+            }
+            out.lights.push_back({sun ? 0u : spot ? 2u : 1u, axis(world, 3), direction,
+                                  {src.color[0], src.color[1], src.color[2]}, src.intensity, src.range,
+                                  spot ? src.spot_inner_cone_angle : 0.f, spot ? src.spot_outer_cone_angle : 0.f});
+            return true;
+        }
+
         bool localMatrix(const cgltf_node& node, Matrix& m, const std::string& path, Diagnostic& error)
         {
             if (node.has_matrix)
@@ -135,6 +163,9 @@ namespace pbr_assetc
             const int sign = orientation(world);
             if (!sign || orientation(rounded) != sign)
                 return error.fail("singular", path, "World transform loses orientation or invertibility");
+            if (selected && node.light && !appendLight(*node.light, world, out,
+                    path + "/extensions/KHR_lights_punctual/light", error))
+                return false;
             if (selected && node.mesh)
                 out.instances.push_back({id, size_t(node.mesh - source.meshes), world, {}, sign});
             for (size_t i = 0; i < node.children_count; ++i)

@@ -95,7 +95,7 @@ private:
 
     // The pinned Metal writer emits sampler registers as zero. Inspect the
     // MSL entry arguments in addition to the v14 records to enforce slot order.
-    static bool surfaceBindings(bool vertex, bool environment, NSDictionary* bindings, NSString* source)
+    static bool surfaceBindings(bool vertex, bool environment, bool punctual, NSDictionary* bindings, NSString* source)
     {
         NSMutableDictionary* required = [NSMutableDictionary dictionary];
         NSMutableString* block = [NSMutableString stringWithString:@"struct _Global\n{\n"];
@@ -124,6 +124,11 @@ private:
                 required[key] = @[@2,@1,@(offset),@1,@0,@0,@0];
                 [block appendFormat:@"    float4 %@;\n", key];
                 offset += 16;
+            }
+            if (punctual)
+            {
+                required[@"u_pbrLocal"] = @[@2,@24,@(offset),@24,@0,@0,@0];
+                [block appendString:@"    float4 u_pbrLocal[24];\n"];
             }
             NSArray* textures = @[@"s_pbrBase", @"s_pbrData", @"s_pbrBasis"];
             NSArray* cubes = @[@"s_pbrSource", @"s_pbrIrradiance", @"s_pbrSpecular"];
@@ -181,11 +186,14 @@ private:
         if (end + 4 > data.length || bytes[end] || end + 4 + bytes[end+1]*2 != data.length
             || std::memchr(bytes+i, 0, size))
             return false;
-        bool environment = [name isEqual:@"environment"];
-        if (!environment && ![@[@"surface", @"linear", @"swapped"] containsObject:name])
+        bool combined = [name isEqual:@"punctual-environment"];
+        bool environment = combined || [name isEqual:@"environment"];
+        bool punctual = combined || [name isEqual:@"punctual"];
+        if (!environment && !punctual && ![@[@"surface", @"linear", @"swapped"] containsObject:name])
             return true;
         NSString* source = [[NSString alloc] initWithBytes:bytes+i length:size encoding:NSUTF8StringEncoding];
-        return !(word(12) | word(14) | word(16) | word(18)) && surfaceBindings(vertex, environment, bindings, source);
+        return !(word(12) | word(14) | word(16) | word(18))
+            && surfaceBindings(vertex, environment, punctual, bindings, source);
     }
 
     static NSData* read(NSString* name, NSString* stage, NSDictionary* entry)

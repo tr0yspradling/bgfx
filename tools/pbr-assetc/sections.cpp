@@ -125,12 +125,24 @@ namespace pbr_assetc
                 bytes += length;
             }
         }
-        // The private stream starts with the scene and eight byte lengths.
+        Words lights;
+        for (const auto& light : scene.lights)
+        {
+            lights.numbers({light.type});
+            lights.floats(light.position, 3);
+            lights.floats(light.direction, 3);
+            lights.floats(light.color, 3);
+            lights.scalar(light.intensity);
+            lights.scalar(light.range);
+            lights.scalar(light.inner);
+            lights.scalar(light.outer);
+        }
+        // The private stream starts with the scene and nine byte lengths.
         // Account for the final header and directory before emitting any bytes.
         Words header;
         header.numbers({scene.scene});
         const Words* sections[] = {&g.vertices, &g.indices, &g.primitives, &g.instances, &materials, &views, &levels};
-        size_t total = 576 + bytes;
+        size_t total = (lights.empty() ? 576 : 640) + bytes + lights.size() * 4;
         for (auto* section : sections)
         {
             header.numbers({section->size() * 4});
@@ -138,13 +150,13 @@ namespace pbr_assetc
         }
         if (total > 256u << 20)
             return error.fail("limit", "package", "Prepared package exceeds 256 MiB");
-        header.numbers({bytes});
+        header.numbers({bytes, lights.size() * 4});
         bool ok = header.write();
         for (auto* section : sections)
             ok = ok && section->write();
         for (const auto& view : set.views)
             for (const auto& mip : view.levels)
                 ok = ok && std::fwrite(mip.pixels.data(), sizeof(Element), mip.pixels.size(), stdout) == mip.pixels.size();
-        return (ok && std::fflush(stdout) == 0) || error.fail("io", "stdout", "Cannot write prepared sections");
+        return (ok && lights.write() && std::fflush(stdout) == 0) || error.fail("io", "stdout", "Cannot write prepared sections");
     }
 }

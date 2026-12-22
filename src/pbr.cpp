@@ -25,7 +25,7 @@ namespace bgfx::pbr
             "", "", // Local builds without a package must not claim its identity.
 #endif
             kInterfaceRevision, BGFX_API_VERSION, 14, // PBR interface, bgfx API, shader binary
-            1, 1,                    // Environment and prepared scene schemas
+            1, 2,                    // Environment and prepared scene schemas
         };
         return info;
     }

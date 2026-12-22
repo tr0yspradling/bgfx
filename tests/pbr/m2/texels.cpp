@@ -41,7 +41,7 @@ namespace
 int main()
 {
     using namespace bgfx::pbr;
-    static_assert(kInterfaceRevision == 7);
+    static_assert(kInterfaceRevision == 8);
     sample("opaque",{}, {});
     Material m{{0.8f,0.6f,0.4f,0.2f},0.8f,0.5f};
     MaterialTexels t{{0.5f,0.04045f,0.02f,0.75f},{0.12f,0.26f,0.85f,0.91f},{0,3,4}};

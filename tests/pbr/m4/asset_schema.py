@@ -11,7 +11,7 @@ def unsupported(obj, at, keys):
         check(key not in obj, "unsupported-feature", at + "/" + key, f"Unsupported feature {key}")
 
 
-def declarations(doc):
+def declarations(doc, *, supported=()):
     asset = doc.get("asset")
     check(isinstance(asset, dict) and asset.get("version") == "2.0",
           "asset-version", "/asset/version", "Expected glTF 2.0")
@@ -22,10 +22,12 @@ def declarations(doc):
         check(isinstance(names, list) and (names or field not in doc)
               and all(isinstance(n, str) and n for n in names) and len(set(names)) == len(names),
               "extensions", "/" + field, "Expected distinct extension names")
-    if doc.get("extensionsRequired"):
-        name = doc["extensionsRequired"][0]
-        raise Rejection("required-extension", "/extensionsRequired/0", f"Unsupported extension {name}")
     used = set(doc.get("extensionsUsed", []))
+    for i, name in enumerate(doc.get("extensionsRequired", [])):
+        at = f"/extensionsRequired/{i}"
+        if name not in supported:
+            raise Rejection("required-extension", at, f"Unsupported extension {name}")
+        check(name in used, "extensions", at, "Required extension missing from extensionsUsed")
 
     def visit(obj, at, depth, core=True):
         check(depth <= LIMITS["json_depth"], "limit", at, "JSON nesting limit exceeded")
@@ -44,7 +46,7 @@ def declarations(doc):
 
     visit(doc, "", 0)
     unsupported(doc, "", ("animations", "skins"))
-    return sorted(used)
+    return sorted(used.difference(supported))
 
 
 def accessors(doc, views):

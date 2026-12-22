@@ -9,7 +9,7 @@ int main(int argc,char** argv)
     using namespace bgfx::pbr;
     using S=ValidationStatus;
     CHECK(argc==7);
-    static_assert(kInterfaceRevision==7);
+    static_assert(kInterfaceRevision==8);
     static_assert(unsigned(LightingMode::SourceRadiance)==16 && unsigned(LightingMode::SpecularTotal)==20);
     Context* context=nullptr;
     Caps c{};
@@ -41,6 +41,11 @@ int main(int argc,char** argv)
         CHECK(configureEnvironmentLighting(*context,program)==S::UnsupportedColor);
         CHECK(destroy(context)==S::Ok && !uniforms && !textures);
     }
+    CHECK(create(context,&c)==S::Ok);
+    CHECK(configureEnvironmentLighting(*context,program,LightVariant::Punctual)==S::UnsupportedColor);
+    CHECK(configureEnvironmentLighting(*context,program)==S::Ok && uniforms==16);
+    CHECK(destroy(context)==S::Ok && !uniforms && !textures);
+    c.limits.maxUniforms=17;
     CHECK(create(context,&c)==S::Ok);
     auto& ctx=*context;
     CHECK(preflightEnvironmentLighting(ctx)==S::Ok);
@@ -124,6 +129,18 @@ int main(int argc,char** argv)
         CHECK(finishFrame(ctx)==S::Ok);
     }
     CHECK(litSubmissions==3);
+    // LIGHT-01 adds one array uniform without displacing the seven sky bindings.
+    CHECK(preflightEnvironmentLighting(ctx,LightVariant::Punctual)==S::Ok);
+    CHECK(configureEnvironmentLighting(ctx,program,LightVariant::Punctual)==S::Ok && uniforms==17);
+    CHECK(prepareFrame(ctx,plan,target)==S::Ok);
+    Lighting combined;
+    combined.environment.handle=quiet;
+    PunctualLight point;
+    point.intensity=100;
+    CHECK(setLighting(ctx,combined,&point,1)==S::Ok);
+    CHECK(submitLit(ctx,encoder,draw)==S::Ok && lastLocal[4]==100 && litSubmissions==4);
+    CHECK(finishFrame(ctx)==S::Ok);
+    CHECK(configureEnvironmentLighting(ctx,program)==S::Ok && uniforms==16);
     CHECK(destroyEnvironment(ctx,sun)==S::Ok && destroyEnvironment(ctx,quiet)==S::Ok);
     CHECK(prepareFrame(ctx,plan,target)==S::Ok);
     Lighting expired;
@@ -146,5 +163,5 @@ int main(int argc,char** argv)
     CHECK(setLighting(*context,wrong)==S::MissingVariant);
     CHECK(finishFrame(*context)==S::Ok);
     CHECK(destroy(context)==S::Ok && !textures && !uniforms && !framebuffers);
-    std::printf("snapshots=3 invalid=%u stale=ok incompatible=ok live=0\n",rejected);
+    std::printf("snapshots=3 invalid=%u stale=ok incompatible=ok live=0 punctual=ok\n",rejected);
 }

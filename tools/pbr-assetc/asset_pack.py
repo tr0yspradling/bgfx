@@ -12,13 +12,13 @@ SUITE = Path(__file__).resolve().parents[2] / "tests/pbr/m4"
 sys.path.insert(0, str(SUITE))
 from build_asset_macos import ENV, RECEIPT, TOOL, build, sha256
 from mesh_input import core_glb
+from asset_source import Rejection
 
 VERSIONS = dict(schema=1, material=1, coordinates=1, diffuse=2, specular=2,
                 basis=2, sampler=2, profile=1, compact=1, payloads=5)
 STRIDES = dict(vertices=72, indices=4, primitives=56, instances=80,
                materials=172, views=24, mips=16, pixels=16)
-PREFIX = struct.Struct("<9I")
-DIRECTORY_END = 64 * (1 + len(STRIDES))
+PREFIX = struct.Struct("<10I")
 
 
 def finalize(raw):
@@ -26,15 +26,23 @@ def finalize(raw):
         raise ValueError("Missing section lengths")
     selected, *lengths = PREFIX.unpack_from(raw)
     payload = memoryview(raw)[PREFIX.size:]
-    total = DIRECTORY_END + len(payload)
+    # A scene with no selected light instances retains the original eight sections.
+    schema = 2 if lengths[-1] else 1
+    strides = STRIDES.copy()
+    if schema == 2:
+        strides["lights"] = 56
+    else:
+        lengths.pop()
+    directory_end = 64 * (1 + len(strides))
+    total = directory_end + len(payload)
     if sum(lengths) != len(payload) or total > 256 << 20:
         raise ValueError("Invalid section lengths")
-    directory = bytearray(struct.pack("<8s14I", b"PBRASSET", 1, total, len(lengths),
+    directory = bytearray(struct.pack("<8s14I", b"PBRASSET", schema, total, len(lengths),
                                       selected, *VERSIONS.values()))
     sections = {}
     generated = []
     start = 0
-    for i, (name, stride) in enumerate(STRIDES.items(), 1):
+    for i, (name, stride) in enumerate(strides.items(), 1):
         length = lengths[i - 1]
         count, remainder = divmod(length, stride)
         if remainder or (i <= 5 and not count) or (name == "views" and count > 256):
@@ -46,13 +54,13 @@ def finalize(raw):
                 if flags & 96:
                     generated.append(dict(mesh=mesh, primitive=ordinal, normal=bool(flags & 32),
                                           tangent=bool(flags & 64)))
-        offset = DIRECTORY_END + start
+        offset = directory_end + start
         directory.extend(struct.pack("<8I32s", i, 1, 1, offset, length, count, stride, 0, digest))
         sections[name] = dict(id=i, version=1, required=True, offset=offset, length=length,
                               count=count, stride=stride, sha256=digest.hex())
         start += length
     data = bytes(directory) + payload
-    return data, dict(schema=1, scene=selected, sections=sections, generated=generated,
+    return data, dict(schema=schema, scene=selected, sections=sections, generated=generated,
                       lighting=VERSIONS.copy(), bytes=total, sha256=hashlib.sha256(data).hexdigest(),
                       vertex_layout="float32 position3 normal3 tangent4 uv0_2 uv1_2 color4",
                       pixels="RGBA32F linear RGB and straight alpha, linear data, signed normal XYZ")
@@ -60,7 +68,7 @@ def finalize(raw):
 
 def prepare(source: Path, scene=None, tool=TOOL):
     source_hash = sha256(source)
-    core, warnings = core_glb(source, scene, pixels=True)
+    core, warnings = core_glb(source, scene, pixels=True, lights=True)
     if sha256(source) != source_hash:
         raise ValueError("Source changed while preparing core glTF")
     tool_hash = sha256(tool)
@@ -100,6 +108,8 @@ def main():
             stream.write(data)
         with (args.destination / "manifest.json").open("x", encoding="utf-8") as stream:
             stream.write(text)
+    except Rejection as error:
+        parser.error(f"{error.code} at {error.at}: {error}")
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

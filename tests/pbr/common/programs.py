@@ -16,7 +16,8 @@ PROFILE = dict(schema=1, renderer="Metal", profile="metal", platform="osx", form
 STAGES = ("vertex", "fragment")
 
 
-SURFACE_NAMES = ("surface", "linear", "swapped", "environment")
+PUNCTUAL_NAMES = ("punctual", "punctual-environment")
+SURFACE_NAMES = ("surface", "linear", "swapped", "environment") + PUNCTUAL_NAMES
 VECTORS = ("u_pbrPaint", "u_pbrMaterial", "u_pbrEye", "u_pbrLight", "u_pbrLux", "u_pbrSky")
 SAMPLERS = ("s_pbrBase", "s_pbrData", "s_pbrBasis")
 ENVIRONMENT_VECTORS = VECTORS + ("u_pbrRotation", "u_pbrSun", "u_pbrPeak")
@@ -24,7 +25,7 @@ CUBES = ("s_pbrSource", "s_pbrIrradiance", "s_pbrSpecular")
 ENVIRONMENT_SAMPLERS = SAMPLERS + CUBES + ("s_pbrCompact",)
 
 
-def surface_bindings(stage, bindings, source, environment):
+def surface_bindings(stage, bindings, source, environment, punctual=False):
     # v14 stores type, num, regIndex, regCount, texComponent, texDimension, texFormat.
     # Metal's sampler records do not encode slots. Check the emitted arguments too.
     if stage == "vertex":
@@ -40,6 +41,9 @@ def surface_bindings(stage, bindings, source, environment):
             expected["u_view"] = [4, 1, 0, 4, 0, 0, 0]
         expected.update({name: [0, 0, 0, 0, 0, 4 if name in CUBES else 2, 0] for name in textures})
         declarations = (["float4x4 u_view;"] if environment else []) + [f"float4 {name};" for name in vectors]
+        if punctual:
+            expected["u_pbrLocal"] = [2, 24, offset + 16*len(vectors), 24, 0, 0, 0]
+            declarations.append("float4 u_pbrLocal[24];")
     require(bindings == expected, f"surface {stage} binding records mismatch: {bindings}")
     globals_block = "struct _Global\n{\n" + "".join(f"    {line}\n" for line in declarations) + "};"
     args = ["xlatMtlMain_in in [[stage_in]]", "constant _Global& _mtl_u [[buffer(0)]]"]
@@ -83,7 +87,8 @@ def inspect_stage(data, stage, name=None):
             and b"\0" not in source, f"missing {stage} entry")
     if name in SURFACE_NAMES:
         require(data[12:20] == bytes(8), "unexpected raw surface bindings")
-        surface_bindings(stage, bindings, source, name == "environment")
+        surface_bindings(stage, bindings, source, name in ("environment", "punctual-environment"),
+                         name in PUNCTUAL_NAMES)
     # v14 hashes the varying names, not their types. Compare actual MSL locations too.
     fields = re.findall(rb"^\s*(float[234]?) \w+ \[\[user\(locn(\d+)\)\]\];", source, re.M)
     layout = {loc.decode(): kind.decode() for kind, loc in fields}

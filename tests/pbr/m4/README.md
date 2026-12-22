@@ -5,7 +5,7 @@ before implementing or changing an offline compiler. It reads the
 declared scene and encoded resources. It produces no runtime package,
 decodes no mesh attributes or pixels and issues no rendering commands.
 The source study used `asset-0`. The [scene loader](#load-a-prepared-scene)
-uses interface 7 and `asset-1`.
+uses interface 8 and accepts scene schemas 1 and 2.
 
 ## Run the checks
 
@@ -169,3 +169,75 @@ unload, the eleven resource counters must match their starting values.
 Keep `.build/m4/<id>/evidence/M4/load-scene.json` with its sources,
 packages and logs. This measures resource loading. Rendering the
 furnished scene belongs to a later task.
+
+## Punctual lights
+
+The [packer](../../../tools/pbr-assetc/asset_pack.py) accepts optional
+and required [KHR_lights_punctual](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/README.md)
+on the original static triangle profile. It visits the selected scene in
+node order. Each reference creates a world-space instance. Directional
+and spot sources emit along normalized transformed −Z. Keep intensity,
+range and spot half angles independent of node scale. A spot requires
+a `spot` object, with defaults 0 and π/4 radians. The profile requires
+finite normal float32 values or zero for the light fields, a positive
+authored range and distinct float32 cone cosines.
+
+Scenes without lights retain their schema 1 bytes. Schema 2 appends a
+required ninth section. Each 56-byte little-endian record stores a
+32-bit type (directional 0, point 1, spot 2), followed by thirteen floats
+for position, emission direction, linear RGB, intensity, range and the
+two half angles. `inspectAsset` exposes these as `lights` and `lightCount`.
+Lights use the same lifetime as the borrowed mesh records.
+
+Compile the surface stages with `PBR_GEOMETRY=1` and `PBR_PUNCTUAL=1`.
+Add `PBR_ENVIRONMENT=2` for the environment variant. Select
+`LightVariant::Punctual` on both preflight and configuration. Preflight
+before creating shaders. The extra draw uniform is `u_pbrLocal[24]`.
+After preparing the frame, supply the complete direct list once.
+
+```cpp
+// With a configured punctual program and a live AssetInfo scene.
+bgfx::pbr::Lighting frame;
+frame.environment.handle = sky; // Omit for the direct-only program.
+auto status = bgfx::pbr::setLighting(context, frame, scene.lights, scene.lightCount);
+// Submit lit surfaces only when status is ValidationStatus::Ok.
+```
+
+The list replaces the frame's directional fields. Zero entries give
+zero direct light. The host can pass its own list or a subset. Both
+preparation and submission reject more than one directional source or
+eight combined point and spot instances. The packer reports the node
+and limit. A runtime `LightLimit` leaves the frame available for a
+corrected list. The original directional programs and calls still work.
+
+The [surface shader](../../../shaders/pbr/fs_surface.sc) multiplies
+linear color by lux for a directional source and by candela divided
+by squared distance in meters for local sources. An optional range
+applies a squared quartic window. Spots use cubic smoothstep between
+the outer and inner cosines. The material receives the projected
+illuminance once. `Illuminance` reads unscaled direct RGB lux.
+`LightDiagnostics` reports skipped centers, guarded samples and local
+count in RGB. At zero distance the contribution is zero. Only the
+inverse-square denominator uses a 1 cm floor, giving 25% of ideal
+illuminance at 5 mm. Use a float target for large meter values.
+
+### Replay LIGHT-01
+
+On Apple Silicon with the native M2/M3 Python environment, use a new
+run ID, the accepted source study ID and the active Metal device.
+
+```sh
+python3 -B tests/pbr/m4/run_lights.py lights-local01 --schema source-local01 --device "Apple M3 Max"
+```
+
+The [runner](run_lights.py) rechecks the study fixtures and lighting
+receipts and uses the ordinary Release tool and library. It builds two
+equivalent scenes with [original, fixed inputs](light_cases.py). The
+[Metal probe](lights_macos.mm) compares each to hand-authored controls
+on a perpendicular or tilted receiver. It checks the meter, direct
+lobes, studio lighting, cone edges, distance guard and full list.
+Both container types also exercise each overflow. Keep
+`.build/m4/<id>/evidence/M4/light-units.csv`, the JSON report, raw
+RGBA32F reads and source archive together. Blank targets identify
+reference radiance readings used to score other rows. The diagnostic
+and radiance measurements use the same surface program.

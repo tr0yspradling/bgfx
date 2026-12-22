@@ -109,11 +109,19 @@ namespace pbr_assetc
         Vec3 map(const Vec3& direction, bool back) const;
     };
 
+    struct Light
+    {
+        uint32_t type; // 0 directional, 1 point, 2 spot.
+        Vec3 position, direction, color;
+        float intensity, range, inner, outer;
+    };
+
     struct Scene
     {
         size_t scene = 0;
         std::vector<Mesh> meshes;
         std::vector<Instance> instances;
+        std::vector<Light> lights;
         Bounds bounds;
     };
 

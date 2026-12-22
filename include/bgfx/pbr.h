@@ -6,8 +6,8 @@
 namespace bgfx::pbr
 {
     /// Compare against BuildInfo::packageCompatibility before using
-    /// any descriptor. Revision 7 adds prepared scene loading.
-    inline constexpr uint32_t kInterfaceRevision = 7;
+    /// any descriptor. Revision 8 adds prepared punctual lights.
+    inline constexpr uint32_t kInterfaceRevision = 8;
 
     /// Static library identity. This layout is frozen for getBuildInfo().
     /// An incompatible layout requires a new query symbol. Check the two
@@ -49,6 +49,7 @@ namespace bgfx::pbr
         MissingVariant,
         AllocationFailed,
         DeviceLost,
+        LightLimit,
     };
 
     struct Extent
@@ -303,6 +304,22 @@ namespace bgfx::pbr
         uint32_t width, height, levels;
     };
 
+    inline constexpr uint32_t kMaxLocalLights = 8;
+
+    /// One world-space instance. Direction points FROM the source.
+    struct PunctualLight
+    {
+        enum class Type : uint32_t { Directional, Point, Spot };
+        Type type = Type::Point;
+        float position[3] = {0,0,0}; //!< Meters.
+        float direction[3] = {0,0,-1}; //!< Nonzero for directional and spot.
+        float color[3] = {1,1,1}; //!< Linear RGB multiplier in [0,1].
+        float intensity = 1; //!< Candela for a local source, lux for a directional source.
+        float range = 0; //!< Zero for unbounded. Positive meters for a local cutoff.
+        float innerConeAngle = 0; //!< Spot half angles in radians.
+        float outerConeAngle = 0.7853981634f;
+    };
+
     /// Immutable views borrowed until asset or context destruction or device loss.
     /// Do not modify, destroy or register the underlying bgfx handles.
     /// One packed float stream contains position3, normal3, tangent4, UV0/1
@@ -319,9 +336,11 @@ namespace bgfx::pbr
         const AssetMaterial* materials = nullptr;
         const AssetTexture* textures = nullptr;
         AssetBounds bounds{};
+        const PunctualLight* lights = nullptr; //!< Selected scene traversal order.
+        uint32_t lightCount = 0;
     };
 
-    /// Between frames, load a schema 1 scene.bin from the matching offline
+    /// Between frames, load a schema 1 or 2 scene.bin from the matching offline
     /// tool. Pass an empty reference. The context owns up to eight scenes.
     /// The caller may release the package bytes as soon as this returns.
     [[nodiscard]] ValidationStatus loadAsset(Context&, PackageBytes, AssetRef& _out);
@@ -393,24 +412,32 @@ namespace bgfx::pbr
         uint32_t revision = 2;
     };
 
+    /// Punctual requires PBR_GEOMETRY=1 and PBR_PUNCTUAL=1 in both paths.
+    /// Use the same variant for preflight and configuration.
+    enum class LightVariant : uint8_t { Directional, Punctual };
+
     /// Call before creating the verified surface shaders. Checks the shared
     /// uniform namespace without creating or resizing any uniforms. Reserve
     /// s_pbr* and u_pbr* names and serialize shader setup on the API thread.
     [[nodiscard]] ValidationStatus preflightLighting(Context&);
+    [[nodiscard]] ValidationStatus preflightLighting(Context&, LightVariant);
 
     /// Borrow a matching live surface program until replacement or destruction.
     /// Copies the table. On failure the previous configuration remains usable.
     [[nodiscard]] ValidationStatus configureLighting(Context&, ProgramHandle, const ReflectanceBasis&);
+    [[nodiscard]] ValidationStatus configureLighting(Context&, ProgramHandle, const ReflectanceBasis&, LightVariant);
 
     /// An environment pipeline requires the seven-sampler environment
     /// variant. The selected environment supplies its own reflectance
     /// table. As with configureLighting, preflight before shader creation.
     /// Successful configuration replaces the prior lighting pipeline.
     [[nodiscard]] ValidationStatus preflightEnvironmentLighting(Context&);
+    [[nodiscard]] ValidationStatus preflightEnvironmentLighting(Context&, LightVariant);
     [[nodiscard]] ValidationStatus configureEnvironmentLighting(Context&, ProgramHandle);
+    [[nodiscard]] ValidationStatus configureEnvironmentLighting(Context&, ProgramHandle, LightVariant);
 
-    /// Diffuse and Specular isolate the directional terms. DiffuseTotal
-    /// and SpecularTotal include both light sources. SourceRadiance and
+    /// Diffuse and Specular isolate the direct terms. DiffuseTotal
+    /// and SpecularTotal include the environment. SourceRadiance and
     /// Irradiance use the normal as the lookup direction. Prefiltered
     /// shows incident radiance about the view reflection before Fresnel.
     enum class LightingMode : uint8_t
@@ -418,7 +445,9 @@ namespace bgfx::pbr
         Combined, Direct, Diffuse, Specular, Normal, BaseColor, Inputs, Basis, Diagnostics,
         DirectSingle, DirectMultiple, Environment, EnvironmentDiffuse,
         EnvironmentSingle, EnvironmentMultiple, EnvironmentSpecular,
-        SourceRadiance, Irradiance, Prefiltered, DiffuseTotal, SpecularTotal
+        SourceRadiance, Irradiance, Prefiltered, DiffuseTotal, SpecularTotal,
+        Illuminance, //!< Punctual variant. Unscaled direct RGB lux including incidence.
+        LightDiagnostics //!< RGB counts of skipped centers, guarded distances and local lights.
     };
 
     /// The same energy convention applies to the directional light,
@@ -450,6 +479,12 @@ namespace bgfx::pbr
     /// One immutable snapshot per prepared frame. Provide the same camera
     /// as the view transform. All ordinary draws must share the storage scale.
     [[nodiscard]] ValidationStatus setLighting(Context&, const Lighting&);
+
+    /// Replace toLight and illuminance with the complete direct list for this
+    /// frame. Requires the punctual variant. An empty list leaves only sky.
+    /// Up to one directional source plus kMaxLocalLights points and spots.
+    /// Copies values during the call. An error leaves the frame unset.
+    [[nodiscard]] ValidationStatus setLighting(Context&, const Lighting&, const PunctualLight*, uint32_t _count);
 
     struct LitDraw
     {

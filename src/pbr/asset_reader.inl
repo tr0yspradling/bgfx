@@ -7,15 +7,16 @@ namespace bgfx::pbr::detail::asset
 {
     enum Section : uint32_t
     {
-        Vertices = 1, Indices, Primitives, Instances, Materials, Textures, Mips, Pixels
+        Vertices = 1, Indices, Primitives, Instances, Materials, Textures, Mips, Pixels, Lights
     };
 
     constexpr uint32_t kEntries = 65536;
     constexpr uint32_t kMaxTextures = 256;
     constexpr uint32_t kMaxBytes = 256u << 20;
-    constexpr uint32_t kStrides[] = {0, 72, 4, 56, 80, 172, 24, 16, 16};
+    constexpr uint32_t kStrides[] = {0, 72, 4, 56, 80, 172, 24, 16, 16, 56};
     constexpr uint32_t kLimits[] = {
-        0, 1u<<20, 3u<<20, kEntries, kEntries, kEntries, kMaxTextures, 14*kMaxTextures, kMaxBytes/16
+        0, 1u<<20, 3u<<20, kEntries, kEntries, kEntries, kMaxTextures, 14*kMaxTextures, kMaxBytes/16,
+        1+kMaxLocalLights
     };
 
     struct Table
@@ -61,7 +62,7 @@ namespace bgfx::pbr::detail::asset
 
     struct Reader
     {
-        Table sections[Pixels+1]{};
+        Table sections[Lights+1]{};
 
         // The offline writer emits a 64-byte header followed by one 64-byte
         // record for each section. The second half of each record is for
@@ -69,26 +70,60 @@ namespace bgfx::pbr::detail::asset
         bool directory(PackageBytes _package)
         {
             const auto [data, size] = _package;
-            uint32_t cursor = 64 * (1 + Pixels);
-            if (!data || size < cursor || size > kMaxBytes || std::memcmp(data,"PBRASSET",8)
-            || littleWord(data+8) != 1 || littleWord(data+12) != size || littleWord(data+16) != Pixels
+            if (!data || size < 64 || size > kMaxBytes || std::memcmp(data,"PBRASSET",8))
+                return false;
+            const auto schema = littleWord(data+8);
+            const uint32_t last = schema == 2 ? Lights : Pixels;
+            uint32_t cursor = 64 * (1 + last);
+            if ((schema != 1 && schema != 2) || size < cursor || littleWord(data+12) != size || littleWord(data+16) != last
             || littleWord(data+20) >= kEntries || !sameWords(data+24,kEnvironmentVersions))
                 return false;
 
-            for (uint32_t i = Vertices; i <= Pixels; ++i)
+            for (uint32_t i = Vertices; i <= last; ++i)
             {
                 const uint8_t* p = data+64*i;
                 const uint32_t bytes = littleWord(p+16), count = littleWord(p+20);
                 if (littleWord(p) != i || littleWord(p+4) != 1 || littleWord(p+8) != 1
                 || littleWord(p+12) != cursor || littleWord(p+24) != kStrides[i]
                 || bytes > size-cursor || uint64_t(count)*kStrides[i] != bytes
-                || count > kLimits[i] || (i <= Materials && !count))
+                || count > kLimits[i] || ((i <= Materials || i == Lights) && !count))
                     return false;
 
                 sections[i] = {data+cursor, count, bytes, kStrides[i]};
                 cursor += bytes;
             }
             return cursor == size;
+        }
+
+        bool lights(AssetStorage& _out) const
+        {
+            const Table& records = sections[Lights];
+            uint32_t suns = 0, locals = 0;
+            for (uint32_t i = 0; i < records.count; ++i)
+            {
+                const uint8_t* p = records.at(i);
+                auto& light = _out.lights[i];
+                light.type = PunctualLight::Type(littleWord(p));
+                if (light.type > PunctualLight::Type::Spot)
+                    return false;
+                if (light.type == PunctualLight::Type::Directional)
+                    ++suns;
+                else
+                    ++locals;
+                for (unsigned j = 0; j < 3; ++j)
+                {
+                    light.position[j] = littleFloat(p+4+4*j);
+                    light.direction[j] = littleFloat(p+16+4*j);
+                    light.color[j] = littleFloat(p+28+4*j);
+                }
+                light.intensity = littleFloat(p+40);
+                light.range = littleFloat(p+44);
+                light.innerConeAngle = littleFloat(p+48);
+                light.outerConeAngle = littleFloat(p+52);
+            }
+            _out.info.lightCount = records.count;
+            _out.info.lights = records.count ? _out.lights : nullptr;
+            return suns <= 1 && locals <= kMaxLocalLights;
         }
 
         bool textures(AssetStorage& _out)
@@ -321,7 +356,7 @@ namespace bgfx::pbr::detail::asset
             info.materials = _out.materials.get();
             info.textures = _out.textures.get();
             uint32_t meshCount = 0;
-            return textures(_out) && materials(_out) && primitives(_out,meshes.get(),meshCount)
+            return lights(_out) && textures(_out) && materials(_out) && primitives(_out,meshes.get(),meshCount)
                 && instances(_out,meshes.get(),meshCount) ? ValidationStatus::Ok : ValidationStatus::InvalidResource;
         }
     };
